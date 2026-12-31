@@ -65,7 +65,7 @@ export function EleveDetail(props) {
                         "text-gray-500": !ev.obtenu && !ev.closed,
                         "text-gray-400": !ev.obtenu && ev.closed,
                       }}>
-                        {ev.obtenu ? (ev.type === "atelier" ? "✓ obtenu" : "✓ obtenue")
+                        {ev.accompagnateur ? "accompagne" : ev.absent ? "absence" : ev.obtenu ? (ev.type === "atelier" ? "✓ obtenu" : "✓ obtenue")
                           : !ev.closed ? "en attente"
                           : (ev.type === "atelier" ? "non retenu" : "non retenue")}
                       </span>

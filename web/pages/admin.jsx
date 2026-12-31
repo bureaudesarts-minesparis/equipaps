@@ -110,9 +110,9 @@ export default function AdminPage() {
   const handleLogin = async (e) => {
     e.preventDefault();
     setStatus("Connexion...");
-    const ok = await adminLogin(password());
-    if (ok) { setStatus(""); setPassword(""); }
-    else setStatus("Mot de passe incorrect.");
+    const refus = await adminLogin(password());
+    if (refus) setStatus(refus);
+    else { setStatus(""); setPassword(""); }
   };
 
   return (

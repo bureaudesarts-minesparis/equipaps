@@ -5,10 +5,11 @@ import { useNavigate, useParams } from "@solidjs/router";
 import { BackButton, LinkButton, dateForDateTimeInputValue, promoLabel } from "../components/utils";
 import { RosterSearch } from "../components/rostersearch";
 import { ConfirmDialog } from "../components/confirmdialog";
-import { isAdmin, adminHeaders } from "../res/admin";
+import { isAdmin, adminHeaders, adminToken } from "../res/admin";
 
 async function fetchEvent(id) {
-  const res = await fetch(`/api/event/${id}`);
+  // Jeton bureau : sans lui, ni les places accompagnateurs ni les absences.
+  const res = await fetch(`/api/event/${id}`, { headers: adminToken() ? { "x-admin-token": adminToken() } : {} });
   if (!res.ok) throw new Error("Événement introuvable");
   return await res.json();
 }
@@ -24,6 +25,7 @@ export default function EventForm() {
   const [paps, setPaps] = createSignal("");
   const [location, setLocation] = createSignal("");
   const [participants, setParticipants] = createSignal("");
+  const [accompagnants, setAccompagnants] = createSignal("");
   const [description, setDescription] = createSignal("");
   const [type, setType] = createSignal("sortie");
   const [pxxs, setPxxs] = createSignal([]);
@@ -44,6 +46,7 @@ export default function EventForm() {
       setPaps(dateForDateTimeInputValue(new Date(ev().paps)));
       setLocation(ev().location);
       setParticipants(ev().participants);
+      setAccompagnants(ev().places_accompagnateurs ?? 0);
       setDescription(ev().description);
       setType(ev().type === "atelier" ? "atelier" : "sortie");
       setPxxs(ev().users.map(user => user.pxx) || []);
@@ -69,6 +72,7 @@ export default function EventForm() {
           paps: new Date(paps()).toISOString(),
           location: location(),
           participants: participants(),
+          places_accompagnateurs: accompagnants(),
           type: type(),
           description: description(),
           users: pxxs(),
@@ -208,12 +212,22 @@ export default function EventForm() {
             required
             class="border rounded p-2"
           />
+          <label>Places à l'équi-PAPS</label>
           <input
             type="number"
-            placeholder="Nombre de participants (hors accompagnants)"
+            placeholder="Nombre de places"
             value={participants()}
             onInput={e => setParticipants(e.target.value)}
             required
+            class="border rounded p-2"
+          />
+          <label>Places accompagnateurs, en plus (hors équi-PAPS, bureau seul)</label>
+          <input
+            type="number"
+            min="0"
+            placeholder="0"
+            value={accompagnants()}
+            onInput={e => setAccompagnants(e.target.value)}
             class="border rounded p-2"
           />
           <textarea
@@ -232,7 +246,7 @@ export default function EventForm() {
               required
               class="border rounded p-2"
             />
-            <label>Inscrits (hors accompagnants) : cliquer pour retirer. <Show when={ev() && ev().closed} fallback={<span>Tant que l'événement est ouvert, les {participants() || 0} premiers sont PROVISOIREMENT retenus, le reste en attente.</span>}><span>Événement clos : ✓ = place gelée. Enregistrer retire la personne ; la liste d'attente sera promue.</span></Show></label>
+            <label>Inscrits : cliquer pour retirer. Pour quelqu'un qui n'est pas venu, marque plutôt « Absent » sur la page de l'événement. <Show when={ev() && ev().closed} fallback={<span>Tant que l'événement est ouvert, les {participants() || 0} premiers sont PROVISOIREMENT retenus, le reste en attente.</span>}><span>Événement clos : ✓ = place gelée. Retirer quelqu'un avant l'événement promeut la liste d'attente ; après, personne n'est promu.</span></Show></label>
             <div class="flex flex-col gap-1">
               <For each={pxxs()}>
                 {(user, i) => (

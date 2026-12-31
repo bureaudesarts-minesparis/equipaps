@@ -12,7 +12,7 @@ export function promoLabel(promo) {
   return /^\d+$/.test(String(promo)) ? `P${promo}` : String(promo).toUpperCase();
 }
 
-export const dateForDateTimeInputValue = date => new Date(date.getTime() + new Date().getTimezoneOffset() * -60 * 1000).toISOString().slice(0, 19)
+export const dateForDateTimeInputValue = date => new Date(date.getTime() + date.getTimezoneOffset() * -60 * 1000).toISOString().slice(0, 19)
 
 export function timeAgo(date) {
   if (typeof date == 'object') date = new Date(date);

@@ -5,6 +5,12 @@ ateliers (fenêtre prioritaire aux moins servis), base élèves, cotisants
 HelloAsso, et vue trésorerie (état de paiement par inscription, bureau
 seul).
 
+## Règles du tirage après coup
+
+- Un événement clos garde ses retenus : seuls un retrait, un ajout ou un changement du nombre de places les touchent.
+- **Accompagnateurs** (membres du BDA) : des places en plus, hors équi-PAPS, ajoutés par le bureau et vus de lui seul ; leur sortie ne compte pas. Paiement suivi comme pour tout le monde.
+- **Absent** : sorti du décompte des paiements attendus, la sortie ne compte pas, personne n'est promu à sa place. Réversible.
+
 ## Où ça tourne
 
 En ligne sur le Coolify du Rézal : app **`equipaps`** (projet Coolify

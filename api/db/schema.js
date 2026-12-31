@@ -12,7 +12,23 @@ export const events = mysqlTable("events", {
   // sur leur compteur de participations du MÊME type (api/index.js getEventUsers).
   type: varchar("type", { length: 16 }).notNull().default("sortie"),
   description: text("description"),
+  // Places prévues pour les accompagnateurs, en plus des places tirées. Vue bureau seule.
+  places_accompagnateurs: int("places_accompagnateurs").notNull().default(0),
 });
+
+// Membres du BDA qui accompagnent : ni tirés, ni comptés, ni facturés.
+export const accompagnateurs = mysqlTable("accompagnateurs", {
+  id: int("id").notNull().autoincrement().primaryKey(),
+  eid: varchar("eid", { length: 16 }).notNull(),
+  pxx: varchar("pxx", { length: 10 }).notNull(),
+}, (t) => ({ uniqAccompagnateur: uniqueIndex("uniq_accompagnateurs_eid_pxx").on(t.eid, t.pxx) }));
+
+// Retenus qui ne sont pas venus : rien à payer, la participation ne compte pas. L'inscription reste.
+export const absences = mysqlTable("absences", {
+  id: int("id").notNull().autoincrement().primaryKey(),
+  eid: varchar("eid", { length: 16 }).notNull(),
+  pxx: varchar("pxx", { length: 10 }).notNull(),
+}, (t) => ({ uniqAbsence: uniqueIndex("uniq_absences_eid_pxx").on(t.eid, t.pxx) }));
 
 export const paps = mysqlTable("paps", {
   id: int("id").notNull().autoincrement().primaryKey(),

@@ -30,8 +30,8 @@ export async function adminLogin(password) {
     body: JSON.stringify({ hash }),
   });
   const j = await res.json().catch(() => ({}));
-  if (res.ok && j.token) { setAdminToken(j.token); return true; }
-  return false;
+  if (res.ok && j.token) { setAdminToken(j.token); return null; }
+  return j.message || "Mot de passe incorrect.";
 }
 
 export function adminLogout() { setAdminToken(""); }

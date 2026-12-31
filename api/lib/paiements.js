@@ -41,10 +41,10 @@ export function avecPaiements(users, rows, defaultStatut = STATUT_ATTENTE) {
 // Résumé trésorerie d'un événement : payés et dus parmi les RETENUS (top-N
 // provisoire avant clôture, gel après). `users` est la liste triée avec
 // `paiement` attaché ; `closed` et `participants` viennent de l'événement.
-export function resumePaiements(users, participants, closed) {
-  const retenus = closed
+export function resumePaiements(users, participants, closed, accompagnateurs = []) {
+  const retenus = (closed
     ? users.filter(u => !!u.gagne)
-    : users.slice(0, Math.max(0, participants || 0));
+    : users.slice(0, Math.max(0, participants || 0))).filter(u => !u.absent).concat(accompagnateurs);
   return {
     dus: retenus.length,
     payes: retenus.filter(u => u.paiement?.statut === STATUT_PAYE).length,

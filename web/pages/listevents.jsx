@@ -64,6 +64,7 @@ export default function ListEventsPage() {
                   {ev.date.toLocaleString()}</div>
                 <div class="text-gray-600 flex flex-row items-center gap-1 flex-wrap">
                   {ev.participants} places
+                  <Show when={isAdmin() && ev.places_accompagnateurs > 0}> + {ev.places_accompagnateurs} accompagnateur{ev.places_accompagnateurs > 1 ? "s" : ""}</Show>
                   <Show when={isAdmin() && ev.paiements}>
                     <PaiementResumeChip resume={ev.paiements}/>
                     {mds}

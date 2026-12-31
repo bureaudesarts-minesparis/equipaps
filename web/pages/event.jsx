@@ -7,7 +7,8 @@ import { RosterSearch } from "../components/rostersearch";
 import { PhaseChip, Countdown, TypeChip } from "../components/phase";
 import { ConfirmDialog } from "../components/confirmdialog";
 import { PaiementDialog } from "../components/paiementdialog";
-import { isAdmin, adminToken } from "../res/admin";
+import { isAdmin, adminToken, adminFetch } from "../res/admin";
+import { Accompagnateurs } from "../components/accompagnateurs";
 import { BackButton, LinkButton, promoLabel } from "../components/utils";
 import { Icon } from "../components/icons";
 
@@ -51,6 +52,23 @@ export default function EventPage() {
     setPaiementUser(null);
     refetch();
   };
+
+  // Bureau : poser ou retirer une marque (accompagne, absent).
+  const marquer = async (route, corps) => {
+    try {
+      const res = await adminFetch(`/api/admin/${route}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eid: params.id, ...corps }),
+      });
+      const j = await res.json();
+      setStatus(j.success === false ? j.message : "");
+      refetch();
+    } catch (err) {
+      setStatus("Erreur lors de l'enregistrement.");
+    }
+  };
+  const eu_lieu = () => !!ev() && (ev().closed || new Date(ev().date) <= new Date());
 
   // Double validation : le premier clic ouvre la modale d'engagement, le
   // second seul écrit. Corrige le missclick, et rappelle l'engagement.
@@ -168,7 +186,8 @@ export default function EventPage() {
               {ev().location}
             </div>
             <div class="mb-2 text-gray-700">
-              <span class="font-semibold">Participants (hors accompagnants) :</span> {ev().participants}
+              <span class="font-semibold">Places :</span> {ev().participants}
+              <Show when={isAdmin() && ev().places_accompagnateurs > 0}> + {ev().places_accompagnateurs} accompagnateur{ev().places_accompagnateurs > 1 ? "s" : ""}</Show>
             </div>
             <Show when={ev().description}>
               <div class="mb-2 text-gray-700">
@@ -201,6 +220,8 @@ export default function EventPage() {
                 </div>
               </div>
               </Show>
+
+              <Accompagnateurs ev={ev()} onMark={(pxx, present) => marquer("accompagnateur", { pxx, present })} onPaiement={setPaiementUser}/>
 
               <div class="flex flex-col gap-1">
                 <div class="flex items-baseline justify-between">
@@ -253,8 +274,17 @@ export default function EventPage() {
                 </Show>
                                 <Show when={user.enAttente}> · {user.enAttente} en attente ailleurs</Show>
                               </span>
+                              <Show when={isAdmin()}>
+                                <div class="flex gap-3 text-xs underline">
+                                  <button type="button" class="cursor-pointer" onClick={(e) => { e.stopPropagation(); marquer("accompagnateur", { pxx: user.pxx, present: true }); }}>Accompagne</button>
+                                  <Show when={eu_lieu() && (retenu || user.absent)}>
+                                    <button type="button" class="cursor-pointer" onClick={(e) => { e.stopPropagation(); marquer("absence", { pxx: user.pxx, absent: !user.absent }); }}>{user.absent ? "Était là" : "Absent"}</button>
+                                  </Show>
+                                </div>
+                              </Show>
                             </div>
-                            <Show when={isAdmin() && user.paiement}>
+                            <div class="flex flex-col items-end gap-1 shrink-0">
+                            <Show when={isAdmin() && user.paiement && !user.absent && (retenu || user.paiement.statut === 'paye')}>
                               <span
                                 class="text-xs rounded-full px-2 py-0.5 shrink-0"
                                 classList={{
@@ -266,9 +296,13 @@ export default function EventPage() {
                                 {user.paiement.statut === 'paye' ? 'payé' : 'en attente de paiement'}
                               </span>
                             </Show>
-                            <Show when={retenu} fallback={<span class="text-xs text-gray-500 shrink-0">{ev().closed ? (ev().type === "atelier" ? "non retenu" : "non retenue") : "en attente"}</span>}>
-                              <span class="text-xs font-bold text-vf shrink-0">{ev().closed ? "✓ retenu" : "✓ provisoirement retenu"}</span>
+                            <Show when={user.absent}>
+                              <span class="text-xs shrink-0 text-gray-600">absent</span>
                             </Show>
+                            <Show when={!user.absent}><Show when={retenu} fallback={<span class="text-xs text-gray-500 shrink-0">{ev().closed ? (ev().type === "atelier" ? "non retenu" : "non retenue") : "en attente"}</span>}>
+                              <span class="text-xs font-bold text-vf shrink-0">{ev().closed ? "✓ retenu" : "✓ provisoirement retenu"}</span>
+                            </Show></Show>
+                            </div>
                           </div>
                         </>
                       );

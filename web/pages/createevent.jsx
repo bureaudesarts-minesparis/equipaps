@@ -13,6 +13,7 @@ export default function EventForm() {
   const [paps, setPaps] = createSignal("");
   const [location, setLocation] = createSignal("");
   const [participants, setParticipants] = createSignal("");
+  const [accompagnants, setAccompagnants] = createSignal("");
   const [description, setDescription] = createSignal("");
   const [type, setType] = createSignal("sortie");
   const [status, setStatus] = createSignal("");
@@ -29,6 +30,7 @@ export default function EventForm() {
           paps: new Date(paps()).toISOString(),
           location: location(),
           participants: participants(),
+          places_accompagnateurs: accompagnants(),
           type: type(),
           description: description(),
         }),
@@ -86,12 +88,22 @@ export default function EventForm() {
             required
             class="border rounded p-2"
           />
+          <label>Places à l'équi-PAPS</label>
           <input
             type="number"
-            placeholder="Nombre de participants (hors accompagnants)"
+            placeholder="Nombre de places"
             value={participants()}
             onInput={e => setParticipants(e.target.value)}
             required
+            class="border rounded p-2"
+          />
+          <label>Places accompagnateurs, en plus (hors équi-PAPS, bureau seul)</label>
+          <input
+            type="number"
+            min="0"
+            placeholder="0"
+            value={accompagnants()}
+            onInput={e => setAccompagnants(e.target.value)}
             class="border rounded p-2"
           />
           <textarea

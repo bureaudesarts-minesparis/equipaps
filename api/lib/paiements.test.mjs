@@ -61,3 +61,9 @@ test("resumePaiements : payés comptés parmi les retenus, avant et après gel",
   // Personne de retenu : zéro dû.
   assert.deepEqual(resumePaiements(users, 0, false), { dus: 0, payes: 0 });
 });
+
+test("un accompagnateur doit comme tout le monde, un absent non", () => {
+  const paye = { statut: "paye" }, attente = { statut: "attente" };
+  const users = [{ paiement: paye }, { paiement: attente, absent: true }];
+  assert.deepEqual(resumePaiements(users, 2, false, [{ paiement: attente }]), { dus: 2, payes: 1 });
+});

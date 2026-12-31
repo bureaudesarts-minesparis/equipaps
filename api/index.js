@@ -21,6 +21,8 @@ import {
   statutPaiementValide, normalizeNotePaiement, avecPaiements, resumePaiements,
   STATUT_PAYE, STATUT_ATTENTE,
 } from "./lib/paiements.js";
+import { gelStable } from "./lib/gel.js";
+import { ensureSchema } from "./db/ensure.js";
 
 dotenv.config();
 
@@ -45,6 +47,16 @@ const pool = await mysql.createPool({
 })
 
 const db = drizzle(pool, { schema, mode: "default" });
+await ensureSchema(pool);
+// nginx du Rézal puis Traefik : sans cela, tous les visiteurs partagent la même adresse.
+app.set("trust proxy", 2);
+
+// Une participation ne compte que si la personne est venue et n'accompagnait pas.
+const COMPTE = ["absences", "accompagnateurs"]
+  .map(t => ` AND NOT EXISTS (SELECT 1 FROM ${t} x WHERE x.eid = r.eid AND x.pxx = r.pxx)`).join("");
+
+const deLEvenement = (table, eid) => db.select().from(table).where(eq(table.eid, eid))
+  .then(rows => new Set(rows.map(x => x.pxx)));
 
 function generateId() {
   let uid = '';
@@ -138,9 +150,18 @@ process.env.EVENT_CREATION_HASH = eventPasswordHashHex;
 // Le client envoie le SHA-256 du mot de passe partagé du bureau ; en cas de
 // correspondance, on émet un JWT de session { admin: true } que les routes
 // d'administration exigent ensuite via authenticateAdmin.
+// Dix essais ratés par quart d'heure et par adresse : le mot de passe du bureau ne se devine pas à la chaîne.
+const rates = new Map();
+const QUART_D_HEURE = 15 * 60 * 1000;
 app.post("/api/login", (req, res) => {
   const { hash } = req.body;
+  const recents = (rates.get(req.ip) || []).filter(t => Date.now() - t < QUART_D_HEURE);
+  if (recents.length >= 10) {
+    res.status(429).json({ success: false, message: "Trop d'essais : réessaie dans un quart d'heure." });
+    return;
+  }
   if (!hash || hash !== process.env.EVENT_CREATION_HASH) {
+    rates.set(req.ip, [...recents, Date.now()]);
     res.status(401).json({ success: false, message: "Mot de passe incorrect" });
     return;
   }
@@ -180,10 +201,11 @@ app.post("/api/createevent", authenticateAdmin, async (req, res) => {
   const date = new Date(req.body.date);
   const paps = new Date(req.body.paps);
   const id = await generateTableId(schema.events);
+  const places_accompagnateurs = Math.max(0, parseInt(req.body.places_accompagnateurs, 10) || 0);
 
   await db
     .insert(schema.events)
-    .values({ id, name, date, paps, location, participants, type, description });
+    .values({ id, name, date, paps, location, participants, type, description, places_accompagnateurs });
   res.status(201).json({ success: true, id });
 });
 
@@ -218,7 +240,12 @@ app.post("/api/editevent", authenticateAdmin, async (req, res) => {
   }
   await db
     .update(schema.events)
-    .set({ name, date, paps, location, participants, type, description })
+    .set({
+      name, date, paps, location, participants, type, description,
+      places_accompagnateurs: req.body.places_accompagnateurs === undefined
+        ? eventRow.places_accompagnateurs
+        : Math.max(0, parseInt(req.body.places_accompagnateurs, 10) || 0),
+    })
     .where(eq(schema.events.id, id));
   // Diff, pas remplacement : on retire uniquement les pxx que le bureau a
   // VUS puis retirés (initialUsers sans users). Sans initialUsers (ancien
@@ -243,9 +270,11 @@ app.post("/api/editevent", authenticateAdmin, async (req, res) => {
         .where(and(eq(schema.paiements.eid, id), eq(schema.paiements.pxx, pxx)));
     }
   }
+  const ajoutes = new Set();
   for (const pxx of users) {
     if (!pxxs.includes(pxx)) {
       try {
+        ajoutes.add(pxx);
         await db
           .insert(schema.paps)
           .values({ eid: id, pxx, date: new Date() });
@@ -262,7 +291,9 @@ app.post("/api/editevent", authenticateAdmin, async (req, res) => {
   // Événement clos modifié : on re-gèle (promotion de la liste d'attente et
   // troncature à N places incluses — R2-C2/C3). force=true : le drapeau est
   // déjà posé, on remplace juste le gel sur l'état recalculé.
-  if (eventRow.closed) await regeler(id, true);
+  // Sans changement d'inscrits ni de places, le tirage gelé ne bouge pas.
+  const change = ajoutes.size > 0 || baseRetraits.some(pxx => pxxs.includes(pxx)) || participants !== eventRow.participants;
+  if (eventRow.closed && change) await regeler(id, true, { ajoutes, passe: date <= new Date() });
   res.status(200).json({ success: true, id });
 });
 
@@ -285,7 +316,8 @@ app.post("/api/closeevent", authenticateAdmin, async (req, res) => {
     await regeler(id);
     res.status(200).json({ success: true, id });
   } catch(err) {
-    res.status(500).send(err.toString())
+    console.error("[closeevent]", err);
+    res.status(500).json({ success: false, message: "Erreur pendant la fermeture." });
   }
 });
 
@@ -295,23 +327,13 @@ app.post("/api/removeevent", authenticateAdmin, async (req, res) => {
     res.status(400).json({ success: false, message: "ID manquant" });
     return;
   }
-  await db
-    .delete(schema.paps)
-    .where(eq(schema.paps.eid, id));
-  await db
-    .delete(schema.hpaps)
-    .where(eq(schema.hpaps.eid, id));
-  await db
-    .delete(schema.resultats)
-    .where(eq(schema.resultats.eid, id));
-  // L'état de paiement suit l'inscription : l'événement disparaît, ses
-  // paiements déclarés ne restent pas en base (pas de rangée orpheline).
-  await db
-    .delete(schema.paiements)
-    .where(eq(schema.paiements.eid, id));
-  await db
-    .delete(schema.events)
-    .where(eq(schema.events.id, id));
+  // D'un bloc : une panne au milieu ne laisse pas un événement à moitié effacé.
+  await db.transaction(async (tx) => {
+    for (const table of [schema.paps, schema.hpaps, schema.resultats, schema.paiements, schema.accompagnateurs, schema.absences]) {
+      await tx.delete(table).where(eq(table.eid, id));
+    }
+    await tx.delete(schema.events).where(eq(schema.events.id, id));
+  });
   res.status(200).json({ success: true });
 });
 
@@ -354,16 +376,17 @@ async function inscritsEvent(id) {
     }
     const [rows] = await pool.query(
       `SELECT r.pxx, COUNT(*) AS c FROM resultats r JOIN events e ON e.id = r.eid
-       WHERE r.eid != ? AND r.pxx IN (${placeholders}) AND e.type = ?${dateFilter}
+       WHERE r.eid != ? AND r.pxx IN (${placeholders}) AND e.type = ?${dateFilter}${COMPTE}
        GROUP BY r.pxx`,
       args
     );
     counts = new Map(rows.map(r => [r.pxx, Number(r.c)]));
   }
 
+  const accompagnent = await deLEvenement(schema.accompagnateurs, id);
   var possibleUsers = {};
   for (const user of users) {
-    if (possibleUsers[user.pxx] === undefined) {
+    if (possibleUsers[user.pxx] === undefined && !accompagnent.has(user.pxx)) {
       const r = rosterByPxx.get(user.pxx);
       possibleUsers[user.pxx] = {
         obtentions: counts.get(user.pxx) || 0,
@@ -436,6 +459,15 @@ async function fetchEvent(id, { vueBureau = false } = {}) {
 
   event.users = await getEventUsers(id);
   event.fenetre = await getFenetreHeures();   // affiché côté élève (phase + délai)
+  // Accompagnateurs et places qui leur sont gardées : bureau seul.
+  if (vueBureau) {
+    event.accompagnateurs = [...await deLEvenement(schema.accompagnateurs, id)].map(pxx => {
+      const r = rosterByPxx.get(pxx);
+      return { pxx, prenom: r?.prenom || null, nom: r?.nom || null, promo: r?.promo || null };
+    });
+  } else {
+    delete event.places_accompagnateurs;
+  }
   if (event.closed) {
     // Une seule vérité sur un événement clos : le gel (resultats), pas un
     // re-classement vivant qui bouge à chaque import de cotisants (R2-C1).
@@ -458,8 +490,10 @@ async function fetchEvent(id, { vueBureau = false } = {}) {
     const dateEv = new Date(event.date);
     const estMandatPrecedent = !isNaN(dateEv) && dateEv < borneMandat;
     const defaultStatut = estMandatPrecedent ? STATUT_PAYE : STATUT_ATTENTE;
-    event.users = avecPaiements(event.users, rows, defaultStatut);
-    event.paiements = resumePaiements(event.users, event.participants, event.closed);
+    const absents = await deLEvenement(schema.absences, id);
+    event.users = avecPaiements(event.users, rows, defaultStatut).map(u => ({ ...u, absent: absents.has(u.pxx) }));
+    event.accompagnateurs = avecPaiements(event.accompagnateurs, rows, defaultStatut);
+    event.paiements = resumePaiements(event.users, event.participants, event.closed, event.accompagnateurs);
   }
   return event;
 }
@@ -479,6 +513,10 @@ app.post("/api/openevent", authenticateAdmin, async (req, res) => {
     res.status(404).json({ success: false, message: "Événement introuvable" });
     return;
   }
+  if (new Date(event.date) <= new Date()) {
+    res.status(400).json({ success: false, message: "Événement passé : il se refermerait aussitôt avec un tirage différent. Pour une absence, marque « Absent » sur sa page." });
+    return;
+  }
   try {
     // Rouvrir annule le gel : les résultats de l'événement ne sont pas acquis
     // (l'événement n'a pas eu lieu) — sans ça, la re-clôture les comptait
@@ -487,7 +525,8 @@ app.post("/api/openevent", authenticateAdmin, async (req, res) => {
     await db.update(schema.events).set({ closed: false }).where(eq(schema.events.id, id));
     res.status(200).json({ success: true, id });
   } catch(err) {
-    res.status(500).send(err.toString());
+    console.error("[openevent]", err);
+    res.status(500).json({ success: false, message: "Erreur pendant la réouverture." });
   }
 });
 
@@ -500,7 +539,7 @@ app.post("/api/openevent", authenticateAdmin, async (req, res) => {
 // gagnants d'une réouverture ne pèsent pas contre eux), le gel est REMPLACÉ
 // en transaction (promotion de la liste d'attente et troncature à N places
 // incluses), l'index unique resultats(eid,pxx) reste le filet de sécurité.
-async function regeler(id, force = false) {
+async function regeler(id, force = false, modification = null) {
   if (!force) {
     const [res] = await pool.query(
       "UPDATE events SET closed = 1 WHERE id = ? AND closed = 0", [id]);
@@ -509,11 +548,20 @@ async function regeler(id, force = false) {
   const evRow = await db.select().from(schema.events)
     .where(eq(schema.events.id, id)).then(r => r[0]);
   const users = await getEventUsers(id);
-  const winners = users.slice(0, Math.max(0, evRow?.participants ?? 0));
+  let winners = users.slice(0, Math.max(0, evRow?.participants ?? 0));
+  if (modification) {
+    const gel = await deLEvenement(schema.resultats, id);
+    const gardes = new Set(gelStable({
+      classement: users.map(u => u.pxx), gel, places: evRow?.participants, ...modification,
+    }));
+    winners = users.filter(u => gardes.has(u.pxx));
+  }
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    await conn.query("DELETE FROM resultats WHERE eid = ?", [id]);
+    // La place d'une personne passée accompagnatrice reste en base : revenir en arrière la lui rend.
+    await conn.query(
+      "DELETE FROM resultats WHERE eid = ? AND pxx NOT IN (SELECT pxx FROM accompagnateurs WHERE eid = ?)", [id, id]);
     if (winners.length > 0) {
       await conn.query(
         "INSERT INTO resultats (eid, pxx) VALUES ?",
@@ -579,6 +627,7 @@ app.get("/api/events", actualizeResults, async (req, res) => {
     const users = ev?.users || [];
     event.places = Math.max(0, event.participants - users.length);
     event.fenetre = fenetre;
+    if (!vueBureau) delete event.places_accompagnateurs;
     if (vueBureau && ev?.paiements) {
       event.paiements = ev.paiements;
     }
@@ -670,6 +719,11 @@ app.post("/api/paps", authenticateJWT, async (req, res) => {
 
   if (!rosterByPxx.has(pxx)) {
     res.status(400).json({ success: false, message: "Mineur inconnu" });
+    return;
+  }
+
+  if ((await deLEvenement(schema.accompagnateurs, eid)).has(pxx)) {
+    res.status(400).json({ success: false, message: "Cette personne est déjà prévue sur cet événement." });
     return;
   }
 
@@ -915,6 +969,34 @@ app.post("/api/admin/cotisants/attach", authenticateAdmin, async (req, res) => {
 
 
 
+// --- Accompagnateurs et absences (bureau) : des marques qu'on pose et qu'on retire, rien n'est effacé. ---
+function marque(route, table, champ, refus) {
+  app.post(route, authenticateAdmin, async (req, res) => {
+    const { eid, pxx } = req.body;
+    const event = eid && await db.select().from(schema.events).where(eq(schema.events.id, eid)).then(r => r[0]);
+    if (!event || !rosterByPxx.has(pxx)) {
+      res.status(404).json({ success: false, message: "Événement ou personne introuvable." });
+      return;
+    }
+    if (req.body[champ]) {
+      const message = await refus(event, pxx);
+      if (message) {
+        res.status(400).json({ success: false, message });
+        return;
+      }
+      await db.insert(table).values({ eid, pxx }).onDuplicateKeyUpdate({ set: { pxx } });
+    } else {
+      await db.delete(table).where(and(eq(table.eid, eid), eq(table.pxx, pxx)));
+    }
+    res.json({ success: true });
+  });
+}
+marque("/api/admin/accompagnateur", schema.accompagnateurs, "present", async () => null);
+marque("/api/admin/absence", schema.absences, "absent", async (event, pxx) => {
+  if (!event.closed && new Date(event.date) > new Date()) return "L'événement n'a pas encore eu lieu.";
+  return (await deLEvenement(schema.paps, event.id)).has(pxx) ? null : "Cette personne n'est pas inscrite.";
+});
+
 // --- Paiements des inscriptions (bureau/trésorerie) ---
 // Déclare l'état de paiement d'une inscription : deux statuts (attente, paye),
 // note optionnelle. Upsert : redéclarer remplace — y compris revenir à
@@ -933,10 +1015,9 @@ app.post("/api/admin/paiement", authenticateAdmin, async (req, res) => {
     res.status(400).json({ success: false, message: "Statut de paiement inconnu." });
     return;
   }
-  const inscrit = await db.select().from(schema.paps)
-    .where(and(eq(schema.paps.eid, eid), eq(schema.paps.pxx, pxx)))
-    .then(r => r[0]);
-  if (!inscrit) {
+  const attendu = (await deLEvenement(schema.paps, eid)).has(pxx)
+    || (await deLEvenement(schema.accompagnateurs, eid)).has(pxx);
+  if (!attendu) {
     res.status(404).json({ success: false, message: "Cette personne n'est pas inscrite à cet événement." });
     return;
   }
@@ -1178,18 +1259,23 @@ app.get("/api/admin/eleve/:pxx", authenticateAdmin, async (req, res) => {
   const obtenuSet = new Set(await db.select().from(schema.resultats)
     .where(eq(schema.resultats.pxx, pxx))
     .then(rr => rr.map(x => x.eid)));
+  const marques = {};
+  for (const [nom, table] of [["absent", schema.absences], ["accompagnateur", schema.accompagnateurs]]) {
+    marques[nom] = new Set((await db.select().from(table).where(eq(table.pxx, pxx))).map(x => x.eid));
+    for (const eid of marques[nom]) obtenuSet.delete(eid);
+  }
 
   // Compteurs : participations gagnées par type (resultats joint aux events).
   const [allRows] = await pool.query(
     `SELECT e.type AS type, COUNT(*) AS c FROM resultats r
-     JOIN events e ON e.id = r.eid WHERE r.pxx = ? GROUP BY e.type`, [pxx]);
+     JOIN events e ON e.id = r.eid WHERE r.pxx = ?${COMPTE} GROUP BY e.type`, [pxx]);
   let [fenRows] = [allRows];
   if (comptageDepuis) {
     // ISO UTC : même canal d'écriture que drizzle, pas de décalage local (O2).
     [fenRows] = await pool.query(
       `SELECT e.type AS type, COUNT(*) AS c FROM resultats r
        JOIN events e ON e.id = r.eid
-       WHERE r.pxx = ? AND e.date >= ? GROUP BY e.type`, [pxx, comptageDepuis.toISOString()]);
+       WHERE r.pxx = ? AND e.date >= ?${COMPTE} GROUP BY e.type`, [pxx, comptageDepuis.toISOString()]);
   }
   const par = rows => ({
     sortie: Number((rows.find(x => x.type === "sortie") || {}).c || 0),
@@ -1208,7 +1294,8 @@ app.get("/api/admin/eleve/:pxx", authenticateAdmin, async (req, res) => {
         const ev = eventsById.get(p.eid);
         if (!ev) return null;
         return { eid: p.eid, name: ev.name, date: ev.date, type: ev.type,
-                 closed: ev.closed, obtenu: obtenuSet.has(p.eid) };
+                 closed: ev.closed, obtenu: obtenuSet.has(p.eid),
+                 absent: marques.absent.has(p.eid), accompagnateur: marques.accompagnateur.has(p.eid) };
       })
       .filter(Boolean)
       .sort((a, b) => new Date(b.date) - new Date(a.date)),
