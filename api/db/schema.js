@@ -14,6 +14,9 @@ export const events = mysqlTable("events", {
   description: text("description"),
   // Places prévues pour les accompagnateurs, en plus des places tirées. Vue bureau seule.
   places_accompagnateurs: int("places_accompagnateurs").notNull().default(0),
+  // Campagne HelloAsso, par son numéro dans OpenFlow. Vue bureau seule : son titre trahirait un
+  // événement mystère.
+  campagne: int("campagne"),
 });
 
 // Membres du BDA qui accompagnent : ni tirés, ni comptés, ni facturés.

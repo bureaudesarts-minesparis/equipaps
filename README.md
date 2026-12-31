@@ -11,6 +11,13 @@ seul).
 - **Accompagnateurs** : des places en plus, hors équi-PAPS, vues du bureau seul ; leur sortie ne compte pas, leur paiement se suit comme les autres. Un inscrit retenu qui passe accompagnateur garde sa place tant que le bureau ne la libère pas : le remettre inscrit la lui rend.
 - **Absent** : sorti du décompte des paiements attendus, la sortie ne compte pas, personne ne prend sa place.
 
+## HelloAsso, par OpenFlow
+
+- Facultatif. Le bureau relie le site à OpenFlow (espace Bureau, OAuth 2.1, lecture seule) ; OpenFlow est seul à parler à HelloAsso. Adresse : `OPENFLOW_URL`, celle du BDA par défaut. Le secret de l'accès reste dans `parametres`, jamais rendu ni recopié dans le journal.
+- Sur la page d'un événement, le bureau choisit sa campagne ; le site propose d'abord celles où il retrouve les inscrits. Il signale les payés pas notés, les manquants, les remboursés et les inconnus (`api/lib/rapprochement.js`). « Marquer payés » s'annule comme tout geste et garde les notes.
+- `events.campagne` ne sort jamais dans les réponses publiques : le titre de la campagne trahirait un événement mystère.
+- OpenFlow muet : la dernière lecture reste affichée avec sa date, et tout se note à la main.
+
 ## Journal du bureau
 
 - Chaque geste du bureau s'écrit dans la table `journal` avec sa date, et s'annule (barre « Annuler » ou page Journal). Il dit aussi qui gagne ou perd une place à cause du geste. Une annulation est refusée si une des lignes a changé depuis (`api/lib/journal.js`).

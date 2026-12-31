@@ -9,6 +9,7 @@ import { ConfirmDialog } from "../components/confirmdialog";
 import { PaiementDialog } from "../components/paiementdialog";
 import { isAdmin, adminToken, adminFetch } from "../res/admin";
 import { Accompagnateurs } from "../components/accompagnateurs";
+import { HelloAsso } from "../components/helloasso";
 import { BackButton, LinkButton, promoLabel } from "../components/utils";
 import { Icon } from "../components/icons";
 
@@ -224,6 +225,7 @@ export default function EventPage() {
               </Show>
 
               <Accompagnateurs ev={ev()} onMark={(pxx, present) => marquer("accompagnateur", { pxx, present })} onLiberer={(pxx) => marquer("accompagnateur/liberer", { pxx })} onPaiement={setPaiementUser}/>
+              <HelloAsso ev={ev()} onChange={refetch}/>
 
               <div class="flex flex-col gap-1">
                 <div class="flex flex-wrap items-baseline justify-between gap-x-3">

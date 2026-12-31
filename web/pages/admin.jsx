@@ -3,6 +3,7 @@ import { MetaProvider, Title } from "@solidjs/meta";
 import { Layout } from "../components/layout";
 import { BackButton, LinkButton } from "../components/utils";
 import { isAdmin, adminLogin, adminLogout, adminFetch } from "../res/admin";
+import { LienOpenFlow } from "../components/helloasso";
 import { ConfirmDialog } from "../components/confirmdialog";
 
 async function fetchSummary() {
@@ -190,6 +191,7 @@ export default function AdminPage() {
               </form>
             </div>
           </Show>
+          <LienOpenFlow/>
           <div class="flex flex-col gap-2 mt-2">
             <LinkButton href="/createevent">Créer un événement</LinkButton>
             <LinkButton href="/listevents">Gérer les événements</LinkButton>

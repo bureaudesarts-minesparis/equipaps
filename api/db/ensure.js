@@ -17,6 +17,11 @@ export async function ensureSchema(pool) {
   if (await manque("events", "places_accompagnateurs")) {
     await pool.query("ALTER TABLE events ADD COLUMN places_accompagnateurs int NOT NULL DEFAULT 0");
   }
+  if (await manque("events", "campagne")) await pool.query("ALTER TABLE events ADD COLUMN campagne int NULL");
+  // Dernière lecture de HelloAsso pour chaque événement : elle reste visible quand OpenFlow ne répond pas.
+  await pool.query(`CREATE TABLE IF NOT EXISTS helloasso_lu (
+    eid varchar(16) NOT NULL PRIMARY KEY, contenu longtext NOT NULL
+  ) DEFAULT CHARSET=utf8mb4`);
   if (await manque("accompagnateurs", "garde")) {
     await pool.query("ALTER TABLE accompagnateurs ADD COLUMN garde tinyint(1) NOT NULL DEFAULT 0");
     // Ceux qui avaient une place au moment du tirage la gardent.

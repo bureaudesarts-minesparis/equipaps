@@ -22,6 +22,8 @@ import {
   STATUT_PAYE, STATUT_ATTENTE,
 } from "./lib/paiements.js";
 import { gelStable } from "./lib/gel.js";
+import { Panne, openflow } from "./lib/openflow.js";
+import { rapprocher, reconnaitre } from "./lib/rapprochement.js";
 import { ensureSchema } from "./db/ensure.js";
 import { Refus, annulees, defaire, difference, ecrire, intact, photo } from "./lib/journal.js";
 
@@ -545,6 +547,7 @@ async function fetchEvent(id, { vueBureau = false } = {}) {
     for (const a of event.accompagnateurs) a.inscrit = inscrits.has(a.pxx);
   } else {
     delete event.places_accompagnateurs;
+    delete event.campagne;
   }
   const occupees = event.closed ? (await retenus(id)).size : event.users.length;
   event.gardees = (await gardees(id)).length;
@@ -710,7 +713,7 @@ app.get("/api/events", actualizeResults, async (req, res) => {
     const users = ev?.users || [];
     event.places = Math.max(0, event.participants - (ev?.gardees || 0) - users.length);
     event.fenetre = fenetre;
-    if (!vueBureau) delete event.places_accompagnateurs;
+    if (!vueBureau) { delete event.places_accompagnateurs; delete event.campagne; }
     if (vueBureau && ev?.paiements) {
       event.paiements = ev.paiements;
     }
@@ -1211,6 +1214,125 @@ app.post("/api/admin/portail/key", authenticateAdmin, consigne("Clé du portail 
     .onDuplicateKeyUpdate({ set: { valeur: cle, maj_at: maj } });
   res.json({ success: true, definie: true, dernier4: cle.slice(-4), maj_at: maj });
 });
+
+// --- HelloAsso, lu par OpenFlow (bureau). Le site signale et propose ; sans OpenFlow, tout se fait à la main. ---
+const tresorerie = openflow({
+  url: (process.env.OPENFLOW_URL || "https://bda-openflow.apps.rezal-mdm.com").replace(/\/$/, ""),
+  lire: (cle) => db.select().from(schema.parametres).where(eq(schema.parametres.cle, cle)).then(r => (r[0] ? JSON.parse(r[0].valeur) : null)),
+  garder: (cle, valeur) => {
+    const ligne = { valeur: JSON.stringify(valeur), maj_at: new Date() };
+    return db.insert(schema.parametres).values({ cle, ...ligne }).onDuplicateKeyUpdate({ set: ligne });
+  },
+  oublier: (cle) => db.delete(schema.parametres).where(eq(schema.parametres.cle, cle)),
+});
+/** Une panne d'OpenFlow se dit en une phrase ; elle ne casse aucune page. */
+const avecPanne = (route) => async (req, res) => {
+  try {
+    await route(req, res);
+  } catch (err) {
+    if (!(err instanceof Panne)) throw err;
+    res.status(503).json({ success: false, message: err.message });
+  }
+};
+
+app.get("/api/admin/openflow", authenticateAdmin, async (req, res) => {
+  res.json({ url: tresorerie.url, relie_le: await tresorerie.relieLe() });
+});
+
+app.post("/api/admin/openflow/relier", authenticateAdmin, avecPanne(async (req, res) => {
+  const origine = URL.canParse(req.body.origine || "") ? new URL(req.body.origine).origin : null;
+  if (!origine) { res.status(400).json({ success: false, message: "Adresse du site illisible." }); return; }
+  res.json({ success: true, aller: await tresorerie.demander(`${origine}/api/openflow/retour`) });
+}));
+
+// Le navigateur revient d'OpenFlow sans session du bureau : seul l'état tiré au départ fait foi.
+app.get("/api/openflow/retour", async (req, res) => {
+  const dit = (v) => (typeof v === "string" ? v : "");
+  const oui = await tresorerie.conclure({ code: dit(req.query.code), state: dit(req.query.state) }).catch(() => false);
+  res.redirect(oui ? "/admin?openflow=relie" : "/admin?openflow=refuse");
+});
+
+app.post("/api/admin/openflow/couper", authenticateAdmin, consigne("OpenFlow n'est plus relié", null, { toujours: true }), async (req, res) => {
+  await tresorerie.couper();
+  res.json({ success: true });
+});
+
+// Personnes dont le bureau suit le paiement : inscrits et accompagnateurs. `du` : un paiement est attendu.
+async function payeurs(eid) {
+  const ev = await fetchEvent(eid, { vueBureau: true });
+  if (!ev) return null;
+  const places = await retenus(eid);
+  const ligne = (du) => (u) => ({ pxx: u.pxx, prenom: u.prenom, nom: u.nom, statut: u.paiement.statut, note: u.paiement.note, du });
+  return { ev, personnes: [...ev.users.map(u => ligne(places.has(u.pxx) && !u.absent)(u)), ...ev.accompagnateurs.map(ligne(true))] };
+}
+
+/** Inscrits d'une campagne : lus maintenant, sinon la dernière lecture gardée. */
+async function lectureCampagne(ev) {
+  try {
+    const lu = await tresorerie.lire("campagnes_helloasso", { campagne: ev.campagne });
+    const contenu = JSON.stringify({ campagne: ev.campagne, ...lu });
+    await pool.query("INSERT INTO helloasso_lu (eid, contenu) VALUES (?, ?) ON DUPLICATE KEY UPDATE contenu = VALUES(contenu)", [ev.id, contenu]);
+    return { ...lu, souci: null };
+  } catch (err) {
+    if (!(err instanceof Panne)) throw err;
+    const [[garde]] = await pool.query("SELECT contenu FROM helloasso_lu WHERE eid = ?", [ev.id]);
+    const lu = garde && JSON.parse(garde.contenu);
+    if (!lu || lu.campagne !== ev.campagne) throw err;
+    return { ...lu, souci: err.message };
+  }
+}
+
+// Ce que HelloAsso dit d'un événement, comparé à ce que le bureau a noté.
+app.get("/api/admin/helloasso/:eid", authenticateAdmin, avecPanne(async (req, res) => {
+  const vu = await payeurs(req.params.eid);
+  if (!vu) { res.status(404).json({ success: false, message: "Événement introuvable" }); return; }
+  if (!vu.ev.campagne) { res.json({ relie: !!(await tresorerie.relieLe()), campagne: null }); return; }
+  const lu = await lectureCampagne(vu.ev);
+  res.json({ relie: true, campagne: vu.ev.campagne, titre: lu.titre, lu_le: lu.lu_le, souci: lu.souci, ...rapprocher(lu.inscrits, vu.personnes) });
+}));
+
+// Campagnes possibles : d'abord celles où l'on retrouve les inscrits, ce qui marche aussi quand
+// l'événement porte un nom mystère.
+app.get("/api/admin/helloasso/:eid/campagnes", authenticateAdmin, avecPanne(async (req, res) => {
+  const vu = await payeurs(req.params.eid);
+  if (!vu) { res.status(404).json({ success: false, message: "Événement introuvable" }); return; }
+  const { campagnes } = await tresorerie.lire("campagnes_helloasso");
+  const mots = new Set(tokensNom(vu.ev.name, "").filter(m => m.length > 3));
+  const out = await Promise.all(campagnes.map(async (c) => {
+    const inscrits = c.collecte_eur + c.cheques_eur > 0
+      ? (await tresorerie.lire("campagnes_helloasso", { campagne: c.campagne_helloasso })).inscrits : [];
+    return {
+      id: c.campagne_helloasso, titre: c.titre, ouverte: c.etat !== "Disabled",
+      communs: new Set(inscrits.map(i => reconnaitre(i.nom || i.paye_par, vu.personnes)?.pxx).filter(Boolean)).size,
+      part: inscrits.length, proche: tokensNom(c.titre, "").filter(m => mots.has(m)).length,
+    };
+  }));
+  // Une cotisation contient presque tout le monde : la part de ses inscrits qu'on retrouve ici la range après.
+  const note = (c) => (c.part ? c.communs / c.part : 0) + c.proche / 4 + (c.ouverte ? 0.1 : 0);
+  res.json(out.sort((a, b) => note(b) - note(a)).map(({ part, proche, ...c }) => c));
+}));
+
+app.post("/api/admin/helloasso/campagne", authenticateAdmin, consigne(c => (c.campagne ? `Campagne HelloAsso reliée : ${c.titre || c.campagne}` : "Campagne HelloAsso retirée"), parEid), async (req, res) => {
+  const campagne = parseInt(req.body.campagne, 10) || null;
+  await db.update(schema.events).set({ campagne }).where(eq(schema.events.id, req.body.eid || ""));
+  res.json({ success: true });
+});
+
+// Marque payées les personnes que HelloAsso donne payées. Rien d'autre ne bouge, les notes restent.
+app.post("/api/admin/helloasso/marquer", authenticateAdmin, consigne("Payés d'après HelloAsso", parEid), avecPanne(async (req, res) => {
+  const vu = await payeurs(req.body.eid);
+  if (!vu?.ev.campagne) { res.status(404).json({ success: false, message: "Aucune campagne reliée à cet événement." }); return; }
+  const { a_marquer, payes } = rapprocher((await lectureCampagne(vu.ev)).inscrits, vu.personnes);
+  // Seulement ce que le bureau avait sous les yeux.
+  const vus = new Set(Array.isArray(req.body.pxx) ? req.body.pxx : []);
+  const maj_at = new Date();
+  for (const pxx of a_marquer.filter(p => vus.has(p))) {
+    const note = vu.personnes.find(p => p.pxx === pxx).note || `HelloAsso, ${payes.find(p => p.pxx === pxx).date.split("-").reverse().join("/")}`;
+    await db.insert(schema.paiements).values({ eid: vu.ev.id, pxx, statut: STATUT_PAYE, note, maj_at })
+      .onDuplicateKeyUpdate({ set: { statut: STATUT_PAYE, note, maj_at } });
+  }
+  res.json({ success: true });
+}));
 
 // --- Référentiel de comptage (remise à l'équilibre annuelle) ---
 // Date à partir de laquelle les participations passées comptent dans le

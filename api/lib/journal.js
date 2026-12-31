@@ -12,7 +12,10 @@ const cleDe = (table) => CLE[table] || "id";
 const brut = (ligne) => JSON.parse(JSON.stringify(ligne));
 const memes = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/** État d'un événement, ou de l'annuaire et des réglages. La clé du portail n'est jamais recopiée. */
+// Seuls réglages recopiés dans le journal : aucune clé ni accès n'y entre.
+const REGLAGES = "'comptage_depuis', 'fenetre_prioritaire_heures'";
+
+/** État d'un événement, ou de l'annuaire et des réglages. */
 export async function photo(conn, eid) {
   const lire = async (sql, valeurs) => (await conn.query(sql, valeurs))[0].map(brut);
   const etat = {};
@@ -20,7 +23,7 @@ export async function photo(conn, eid) {
     for (const [table, colonne] of Object.entries(EVENEMENT)) etat[table] = await lire(`SELECT * FROM ${table} WHERE ${colonne} = ?`, [eid]);
   } else {
     etat.roster = await lire("SELECT * FROM roster");
-    etat.parametres = await lire("SELECT * FROM parametres WHERE cle != 'portail_api_key'");
+    etat.parametres = await lire(`SELECT * FROM parametres WHERE cle IN (${REGLAGES})`);
   }
   return etat;
 }
@@ -92,7 +95,9 @@ export async function defaire(pool, id) {
     if (!details.length) throw new Refus("Ce geste ne s'annule pas.");
     for (const d of details) {
       const [[la]] = await conn.query(`SELECT * FROM ${d.table} WHERE ${cleDe(d.table)} = ? FOR UPDATE`, [d.id]);
-      if (!memes(la ? brut(la) : null, d.apres)) throw new Refus("Quelque chose a changé depuis : annule d'abord les gestes plus récents.");
+      // Une colonne ajoutée depuis ce geste ne compte pas comme un changement.
+      const vu = la && d.apres ? Object.fromEntries(Object.keys(d.apres).map((c) => [c, brut(la)[c]])) : la;
+      if (!memes(vu, d.apres)) throw new Refus("Quelque chose a changé depuis : annule d'abord les gestes plus récents.");
     }
     // Retirer un événement ou une personne qui a servi depuis laisserait des inscriptions orphelines.
     for (const d of details.filter((x) => !x.avant && (x.table === "events" || x.table === "roster"))) {
