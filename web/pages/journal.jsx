@@ -42,7 +42,7 @@ export default function Journal() {
               <li class="flex items-center gap-3 py-2">
                 <div class="flex-grow min-w-0">
                   <p classList={{ "text-sm font-semibold break-words": true, "line-through text-gray-600": g.annule }}>{g.libelle}</p>
-                  <p class="text-xs text-gray-600 break-words">{[quand(g.le), g.qui, g.evenement].filter(Boolean).join(" · ")}</p>
+                  <p class="text-xs text-gray-600 break-words">{[quand(g.le), g.evenement].filter(Boolean).join(" · ")}</p>
                 </div>
                 <Show when={g.annulable} fallback={<Show when={g.annule}><span class="text-xs text-gray-600 shrink-0">annulé</span></Show>}>
                   <button type="button" aria-label={`${g.annulation ? "Rétablir" : "Annuler"} : ${g.libelle}`} class="text-xs font-semibold rounded border border-gray-400 px-2 py-1 shrink-0 cursor-pointer" onClick={() => annuler(g)}>{g.annulation ? "Rétablir" : "Annuler"}</button>

@@ -13,7 +13,7 @@ seul).
 
 ## Journal du bureau
 
-- Chaque geste du bureau s'écrit dans la table `journal` avec le nom donné à la connexion, et s'annule (barre « Annuler » ou page Journal). Il dit aussi qui gagne ou perd une place à cause du geste. Une annulation est refusée si une des lignes a changé depuis (`api/lib/journal.js`).
+- Chaque geste du bureau s'écrit dans la table `journal` avec sa date, et s'annule (barre « Annuler » ou page Journal). Il dit aussi qui gagne ou perd une place à cause du geste. Une annulation est refusée si une des lignes a changé depuis (`api/lib/journal.js`).
 - Le site n'a aucune route pour modifier ou vider le journal. Chaque entrée porte l'empreinte de la précédente : une ligne retouchée dans la base s'affiche en alerte.
 - Toute nouvelle route qui écrit passe par `consigne(...)` ; toute nouvelle table liée à un événement s'ajoute à `EVENEMENT`.
 

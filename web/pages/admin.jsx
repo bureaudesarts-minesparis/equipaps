@@ -2,7 +2,7 @@ import { createSignal, createResource, createEffect, Show } from "solid-js";
 import { MetaProvider, Title } from "@solidjs/meta";
 import { Layout } from "../components/layout";
 import { BackButton, LinkButton } from "../components/utils";
-import { isAdmin, adminNom, adminLogin, adminLogout, adminFetch } from "../res/admin";
+import { isAdmin, adminLogin, adminLogout, adminFetch } from "../res/admin";
 import { ConfirmDialog } from "../components/confirmdialog";
 
 async function fetchSummary() {
@@ -22,7 +22,6 @@ function Stat(props) {
 
 export default function AdminPage() {
   const [password, setPassword] = createSignal("");
-  const [nom, setNom] = createSignal("");
   const [status, setStatus] = createSignal("");
   const [comptage, setComptage] = createSignal(null);
   const [fenetre, setFenetre] = createSignal(null);
@@ -111,7 +110,7 @@ export default function AdminPage() {
   const handleLogin = async (e) => {
     e.preventDefault();
     setStatus("Connexion...");
-    const refus = await adminLogin(password(), nom());
+    const refus = await adminLogin(password());
     if (refus) setStatus(refus);
     else { setStatus(""); setPassword(""); }
   };
@@ -127,19 +126,7 @@ export default function AdminPage() {
           when={isAdmin()}
           fallback={
             <form onSubmit={handleLogin} class="flex flex-col gap-3">
-              <p class="text-gray-700">Ton nom s'affiche dans le journal à côté de ce que tu fais.</p>
-              <input
-                type="text"
-                autocomplete="name"
-                placeholder="Ton prénom et ton nom"
-                aria-label="Ton prénom et ton nom"
-                value={nom()}
-                onInput={e => setNom(e.target.value)}
-                required
-                minlength="3"
-                maxlength="80"
-                class="border rounded p-2"
-              />
+              <p class="text-gray-700">Connecte-toi avec le mot de passe du bureau.</p>
               <input
                 type="password"
                 placeholder="Mot de passe du bureau"
@@ -153,7 +140,7 @@ export default function AdminPage() {
             </form>
           }
         >
-          <p class="text-green-700">Connecté : {adminNom()}.</p>
+          <p class="text-green-700">Connecté en tant que bureau.</p>
           <Show when={summary()}>
             <div class="grid grid-cols-3 gap-2">
               <Stat label="Événements" value={summary().events}/>

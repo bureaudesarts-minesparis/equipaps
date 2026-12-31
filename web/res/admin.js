@@ -4,15 +4,7 @@ import { createSignal, createEffect } from "solid-js";
 // on se connecte une fois (login -> JWT { admin: true }), le jeton vit en
 // localStorage et accompagne les appels d'administration.
 
-// Nom donné à la connexion : le mot de passe est partagé, le journal doit dire qui agit.
-const lireNom = (jeton) => {
-  try {
-    const octets = Uint8Array.from(atob(jeton.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
-    return JSON.parse(new TextDecoder().decode(octets)).qui || "";
-  } catch { return ""; }
-};
-// Une session ouverte avant le journal n'a pas de nom : elle se rouvre.
-const stored = (() => { try { const t = localStorage.getItem("adminToken") || ""; return lireNom(t) ? t : ""; } catch { return ""; } })();
+const stored = (() => { try { return localStorage.getItem("adminToken") || ""; } catch { return ""; } })();
 export const [adminToken, setAdminToken] = createSignal(stored);
 
 createEffect(() => {
@@ -24,7 +16,6 @@ createEffect(() => {
 });
 
 export const isAdmin = () => !!adminToken();
-export const adminNom = () => lireNom(adminToken());
 
 // Dernier geste du bureau, pour l'annuler sans chercher : { id, libelle }.
 export const [dernierGeste, setDernierGeste] = createSignal(null);
@@ -34,12 +25,12 @@ export async function sha256hex(text) {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-export async function adminLogin(password, qui) {
+export async function adminLogin(password) {
   const hash = await sha256hex(password);
   const res = await fetch("/api/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ hash, qui }),
+    body: JSON.stringify({ hash }),
   });
   const j = await res.json().catch(() => ({}));
   if (res.ok && j.token) { setAdminToken(j.token); return null; }

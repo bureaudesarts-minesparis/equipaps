@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
-// Journal du bureau : chaque geste s'écrit avec son auteur et ce qu'il a changé, ligne par ligne, et
-// s'annule. Le site n'offre aucune route pour le modifier ni le vider, et chaque entrée porte
+// Journal du bureau : chaque geste s'écrit avec sa date et ce qu'il a changé, ligne par ligne, et
+// s'annule. Le mot de passe est partagé : l'auteur est « Bureau ». Le site n'offre aucune route pour le modifier ni le vider, et chaque entrée porte
 // l'empreinte de la précédente : en retoucher une seule se voit.
 
 // Lignes d'un événement, dans l'ordre où elles se recréent.
@@ -45,11 +45,11 @@ const empreinte = (precedent, e) =>
 
 // Une écriture à la fois : la chaîne ne se dédouble pas.
 let file = Promise.resolve();
-export function ecrire(conn, { qui, libelle, eid = null, details, annule = null }) {
+export function ecrire(conn, { libelle, eid = null, details, annule = null }) {
   const tour = file.then(async () => {
     const [[derniere]] = await conn.query("SELECT empreinte FROM journal ORDER BY id DESC LIMIT 1");
     const precedent = derniere?.empreinte || "";
-    const e = { le: Date.now(), qui, libelle: libelle.slice(0, 255), eid, details: JSON.stringify(details), annule };
+    const e = { le: Date.now(), qui: "Bureau", libelle: libelle.slice(0, 255), eid, details: JSON.stringify(details), annule };
     const [res] = await conn.query(
       "INSERT INTO journal (le, qui, libelle, eid, details, annule, precedent, empreinte) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       [e.le, e.qui, e.libelle, e.eid, e.details, e.annule, precedent, empreinte(precedent, e)]);

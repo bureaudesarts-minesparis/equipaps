@@ -156,8 +156,6 @@ const rates = new Map();
 const QUART_D_HEURE = 15 * 60 * 1000;
 app.post("/api/login", (req, res) => {
   const { hash } = req.body;
-  // Le mot de passe est partagé : le nom dit qui agit dans le journal.
-  const qui = String(req.body.qui || "").replace(/\s+/g, " ").trim().slice(0, 80);
   const recents = (rates.get(req.ip) || []).filter(t => Date.now() - t < QUART_D_HEURE);
   if (recents.length >= 10) {
     res.status(429).json({ success: false, message: "Trop d'essais : réessaie dans un quart d'heure." });
@@ -168,19 +166,14 @@ app.post("/api/login", (req, res) => {
     res.status(401).json({ success: false, message: "Mot de passe incorrect" });
     return;
   }
-  if (qui.length < 3) {
-    res.status(400).json({ success: false, message: "Donne ton prénom et ton nom : le journal du bureau les garde." });
-    return;
-  }
-  const token = jsonwebtoken.sign({ admin: true, qui }, process.env.JWT_SECRET, { expiresIn: "30d" });
+  const token = jsonwebtoken.sign({ admin: true }, process.env.JWT_SECRET, { expiresIn: "30d" });
   res.json({ success: true, token });
 });
 
 const authenticateAdmin = (req, res, next) => {
   try {
     const decoded = jsonwebtoken.verify(req.headers.authorization || "", process.env.JWT_SECRET);
-    // Une session d'avant le journal ne dit pas qui agit : elle se rouvre avec un nom.
-    if (decoded && decoded.admin && decoded.qui) { req.admin = true; req.qui = decoded.qui; return next(); }
+    if (decoded && decoded.admin) { req.admin = true; return next(); }
   } catch (_) { /* token absent/invalide/expiré */ }
   res.status(401).json({ success: false, message: "Accès admin requis. Merci de te connecter." });
 };
@@ -230,7 +223,7 @@ function consigne(libelle, eid = null, { toujours = false } = {}) {
         const nom = details.find(d => d.table === "events" && d.avant)?.avant.name;
         const base = typeof libelle === "function" ? libelle(req.body, nom) : libelle;
         const titre = base + (id ? mouvements(places, await retenus(id), base) : "");
-        return { ...corps, journal: await ecrire(pool, { qui: req.qui, libelle: titre, eid: vise, details }), geste: titre };
+        return { ...corps, journal: await ecrire(pool, { libelle: titre, eid: vise, details }), geste: titre };
       })().catch(err => { console.error("[journal]", err); return corps; }).then(envoyer);
       return res;
     };
@@ -1071,7 +1064,7 @@ app.get("/api/admin/journal", authenticateAdmin, async (req, res) => {
     intact: intact(tout),
     suite: page.length === 50 ? page[49].id : null,
     gestes: page.map(e => ({
-      id: e.id, le: Number(e.le), qui: e.qui, libelle: e.libelle, evenement: noms.get(e.eid) || null,
+      id: e.id, le: Number(e.le), libelle: e.libelle, evenement: noms.get(e.eid) || null,
       annule: faites.has(e.id), annulation: !!e.annule, annulable: !faites.has(e.id) && e.details !== "[]",
     })),
   });
@@ -1087,7 +1080,7 @@ app.post("/api/admin/journal/:id/annuler", authenticateAdmin, async (req, res) =
     if (details.some(d => d.table === "roster")) await reloadRoster();
     const base = `Annulé : ${entree.libelle.split(" · ")[0]}`;
     const suite = entree.eid ? mouvements(places, await retenus(entree.eid), base) : "";
-    await ecrire(pool, { qui: req.qui, libelle: base + suite, eid: entree.eid, details, annule: id });
+    await ecrire(pool, { libelle: base + suite, eid: entree.eid, details, annule: id });
     res.json({ success: true });
   } catch (err) {
     if (!(err instanceof Refus)) throw err;
