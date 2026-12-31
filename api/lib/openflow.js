@@ -7,13 +7,17 @@ export class Panne extends Error {}
 const hasard = () => randomBytes(32).toString("base64url");
 const DEMANDE = "openflow_demande", ACCES = "openflow_acces";
 
-/** `lire`, `garder` et `oublier` : réglages du site, jamais rendus à l'écran. */
-export function openflow({ url, lire, garder, oublier }) {
+/**
+ * `url` : l'adresse publique, où le bureau accepte. `interne` : celle que le serveur du site appelle, quand
+ * les deux tournent sur la même machine et que l'adresse publique n'y revient pas.
+ * `lire`, `garder` et `oublier` : réglages du site, jamais rendus à l'écran.
+ */
+export function openflow({ url, interne = url, lire, garder, oublier }) {
   let session = null;
   const poster = async (chemin, corps, jeton) => {
     const json = typeof corps === "string";
     try {
-      const rep = await fetch(url + chemin, {
+      const rep = await fetch(interne + chemin, {
         method: "POST", signal: AbortSignal.timeout(10000), redirect: "error",
         headers: {
           "Content-Type": json ? "application/json" : "application/x-www-form-urlencoded", Accept: "application/json, text/event-stream",

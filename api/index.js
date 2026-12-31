@@ -1218,6 +1218,7 @@ app.post("/api/admin/portail/key", authenticateAdmin, consigne("Clé du portail 
 // --- HelloAsso, lu par OpenFlow (bureau). Le site signale et propose ; sans OpenFlow, tout se fait à la main. ---
 const tresorerie = openflow({
   url: (process.env.OPENFLOW_URL || "https://bda-openflow.apps.rezal-mdm.com").replace(/\/$/, ""),
+  interne: process.env.OPENFLOW_INTERNE?.replace(/\/$/, "") || undefined,
   lire: (cle) => db.select().from(schema.parametres).where(eq(schema.parametres.cle, cle)).then(r => (r[0] ? JSON.parse(r[0].valeur) : null)),
   garder: (cle, valeur) => {
     const ligne = { valeur: JSON.stringify(valeur), maj_at: new Date() };

@@ -26,6 +26,8 @@ export function HelloAsso(props) {
 
   const gens = () => new Map([...props.ev.users, ...(props.ev.accompagnateurs || [])].map((p) => [p.pxx, `${p.prenom || ""} ${p.nom || ""}`.trim() || p.pxx]));
   const noms = (pxxs) => pxxs.map((p) => gens().get(p) || p).join(", ");
+  // Le plus gros montant d'abord : une personne qui a payé deux places se voit tout de suite.
+  const payes = () => [...etat().payes].sort((a, b) => b.montant - a.montant);
   const agir = async (action) => {
     setOccupe(true);
     setMessage("");
@@ -71,6 +73,12 @@ export function HelloAsso(props) {
             <p class="m-0"><b>Payé sans être dans la liste :</b> {etat().inconnus.map((i) => `${i.nom} (${euros(i.montant)}${i.paye_par && i.paye_par !== i.nom ? `, payé par ${i.paye_par}` : ""})`).join(", ")}</p>
           </Show>
           <Show when={etat().sans_paiement.length > 0}><p class="m-0"><b>Pas encore payé :</b> {noms(etat().sans_paiement)}</p></Show>
+          <Show when={etat().payes.length > 0}>
+            <details>
+              <summary class="cursor-pointer text-gray-600">Montants payés sur HelloAsso ({etat().payes.length})</summary>
+              <p class="m-0 mt-1">{payes().map((p) => `${noms([p.pxx])} ${euros(p.montant)}`).join(", ")}</p>
+            </details>
+          </Show>
           <Show when={etat().a_marquer.length + etat().rembourses.length + etat().inconnus.length + etat().sans_paiement.length === 0}>
             <p class="m-0 text-green-800">Tout correspond : {etat().payes.length} payé{etat().payes.length > 1 ? "s" : ""} sur HelloAsso.</p>
           </Show>

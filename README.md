@@ -13,7 +13,7 @@ seul).
 
 ## HelloAsso, par OpenFlow
 
-- Facultatif. Le bureau relie le site à OpenFlow (espace Bureau, OAuth 2.1, lecture seule) ; OpenFlow est seul à parler à HelloAsso. Adresse : `OPENFLOW_URL`, celle du BDA par défaut. Le secret de l'accès reste dans `parametres`, jamais rendu ni recopié dans le journal.
+- Facultatif. Le bureau relie le site à OpenFlow (espace Bureau, OAuth 2.1, lecture seule) ; OpenFlow est seul à parler à HelloAsso. Adresse : `OPENFLOW_URL`, celle du BDA par défaut. `OPENFLOW_INTERNE` : celle que le serveur appelle, `http://bda-openflow:8000` en ligne (une app du Rézal ne revient pas à la VM par l'adresse publique). Le secret de l'accès reste dans `parametres`, jamais rendu ni recopié dans le journal.
 - Sur la page d'un événement, le bureau choisit sa campagne ; le site propose d'abord celles où il retrouve les inscrits. Il signale les payés pas notés, les manquants, les remboursés et les inconnus (`api/lib/rapprochement.js`). « Marquer payés » s'annule comme tout geste et garde les notes.
 - `events.campagne` ne sort jamais dans les réponses publiques : le titre de la campagne trahirait un événement mystère.
 - OpenFlow muet : la dernière lecture reste affichée avec sa date, et tout se note à la main.
