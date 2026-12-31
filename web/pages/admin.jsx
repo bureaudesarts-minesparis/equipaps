@@ -2,11 +2,11 @@ import { createSignal, createResource, createEffect, Show } from "solid-js";
 import { MetaProvider, Title } from "@solidjs/meta";
 import { Layout } from "../components/layout";
 import { BackButton, LinkButton } from "../components/utils";
-import { isAdmin, adminLogin, adminLogout, adminHeaders } from "../res/admin";
+import { isAdmin, adminNom, adminLogin, adminLogout, adminFetch } from "../res/admin";
 import { ConfirmDialog } from "../components/confirmdialog";
 
 async function fetchSummary() {
-  const res = await fetch("/api/admin/summary", { headers: adminHeaders() });
+  const res = await adminFetch("/api/admin/summary");
   if (!res.ok) throw new Error("non autorisé");
   return await res.json();
 }
@@ -22,6 +22,7 @@ function Stat(props) {
 
 export default function AdminPage() {
   const [password, setPassword] = createSignal("");
+  const [nom, setNom] = createSignal("");
   const [status, setStatus] = createSignal("");
   const [comptage, setComptage] = createSignal(null);
   const [fenetre, setFenetre] = createSignal(null);
@@ -36,11 +37,11 @@ export default function AdminPage() {
   createEffect(async () => {
     if (!isAdmin()) { setComptage(null); setFenetre(null); return; }
     try {
-      const res = await fetch("/api/admin/comptage", { headers: adminHeaders() });
+      const res = await adminFetch("/api/admin/comptage");
       if (res.ok) setComptage(await res.json());
     } catch (_) { /* réessayé au prochain affichage */ }
     try {
-      const res = await fetch("/api/admin/fenetre", { headers: adminHeaders() });
+      const res = await adminFetch("/api/admin/fenetre");
       if (res.ok) setFenetre(await res.json());
     } catch (_) { /* réessayé au prochain affichage */ }
   });
@@ -51,9 +52,9 @@ export default function AdminPage() {
     if (!Number.isFinite(h) || h < 1) { setStatus("Choisis un nombre d'heures (1 min)."); return; }
     setStatus("Fenêtre mise à jour...");
     try {
-      const res = await fetch("/api/admin/fenetre", {
+      const res = await adminFetch("/api/admin/fenetre", {
         method: "POST",
-        headers: adminHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ heures: h }),
       });
       if (res.status === 401) { setStatus("Session expirée. Reconnecte-toi."); return; }
@@ -73,9 +74,9 @@ export default function AdminPage() {
     if (!d) { setStatus("Choisis une date."); return; }
     setStatus("Référentiel mis à jour...");
     try {
-      const res = await fetch("/api/admin/comptage", {
+      const res = await adminFetch("/api/admin/comptage", {
         method: "POST",
-        headers: adminHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ depuis: new Date(d + "T00:00:00").toISOString() }),
       });
       if (res.status === 401) { setStatus("Session expirée. Reconnecte-toi."); return; }
@@ -92,9 +93,9 @@ export default function AdminPage() {
     setConfirmComptage(false);
     setStatus("Référentiel retiré...");
     try {
-      const res = await fetch("/api/admin/comptage", {
+      const res = await adminFetch("/api/admin/comptage", {
         method: "POST",
-        headers: adminHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ depuis: null }),
       });
       if (res.status === 401) { setStatus("Session expirée. Reconnecte-toi."); return; }
@@ -110,7 +111,7 @@ export default function AdminPage() {
   const handleLogin = async (e) => {
     e.preventDefault();
     setStatus("Connexion...");
-    const refus = await adminLogin(password());
+    const refus = await adminLogin(password(), nom());
     if (refus) setStatus(refus);
     else { setStatus(""); setPassword(""); }
   };
@@ -126,7 +127,19 @@ export default function AdminPage() {
           when={isAdmin()}
           fallback={
             <form onSubmit={handleLogin} class="flex flex-col gap-3">
-              <p class="text-gray-700">Connecte-toi avec le mot de passe du bureau.</p>
+              <p class="text-gray-700">Ton nom s'affiche dans le journal à côté de ce que tu fais.</p>
+              <input
+                type="text"
+                autocomplete="name"
+                placeholder="Ton prénom et ton nom"
+                aria-label="Ton prénom et ton nom"
+                value={nom()}
+                onInput={e => setNom(e.target.value)}
+                required
+                minlength="3"
+                maxlength="80"
+                class="border rounded p-2"
+              />
               <input
                 type="password"
                 placeholder="Mot de passe du bureau"
@@ -140,7 +153,7 @@ export default function AdminPage() {
             </form>
           }
         >
-          <p class="text-green-700">Connecté en tant que bureau.</p>
+          <p class="text-green-700">Connecté : {adminNom()}.</p>
           <Show when={summary()}>
             <div class="grid grid-cols-3 gap-2">
               <Stat label="Événements" value={summary().events}/>
@@ -194,6 +207,7 @@ export default function AdminPage() {
             <LinkButton href="/createevent">Créer un événement</LinkButton>
             <LinkButton href="/listevents">Gérer les événements</LinkButton>
             <LinkButton href="/eleve">Élèves & cotisants</LinkButton>
+            <LinkButton href="/journal">Journal</LinkButton>
           </div>
           <button
             onClick={() => adminLogout()}

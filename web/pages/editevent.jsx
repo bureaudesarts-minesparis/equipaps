@@ -5,7 +5,7 @@ import { useNavigate, useParams } from "@solidjs/router";
 import { BackButton, LinkButton, dateForDateTimeInputValue, promoLabel } from "../components/utils";
 import { RosterSearch } from "../components/rostersearch";
 import { ConfirmDialog } from "../components/confirmdialog";
-import { isAdmin, adminHeaders, adminToken } from "../res/admin";
+import { isAdmin, adminFetch, adminToken } from "../res/admin";
 
 async function fetchEvent(id) {
   // Jeton bureau : sans lui, ni les places accompagnateurs ni les absences.
@@ -25,6 +25,8 @@ export default function EventForm() {
   const [paps, setPaps] = createSignal("");
   const [location, setLocation] = createSignal("");
   const [participants, setParticipants] = createSignal("");
+  // Places ouvertes au classement : sans celles gardées pour des accompagnateurs.
+  const tirees = () => Math.max(0, (parseInt(participants(), 10) || 0) - (ev()?.gardees || 0));
   const [accompagnants, setAccompagnants] = createSignal("");
   const [description, setDescription] = createSignal("");
   const [type, setType] = createSignal("sortie");
@@ -62,9 +64,9 @@ export default function EventForm() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      const r = await fetch("/api/editevent", {
+      const r = await adminFetch("/api/editevent", {
         method: "POST",
-        headers: adminHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: params.id,
           name: name(),
@@ -105,9 +107,9 @@ export default function EventForm() {
   const handleRemove = async (e) => {
     e.preventDefault();
     try {
-      const r = await fetch("/api/removeevent", {
+      const r = await adminFetch("/api/removeevent", {
         method: "POST",
-        headers: adminHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: params.id }),
       });
       if (r.status === 401) { setStatus("Session expirée. Reconnecte-toi dans l'espace bureau."); return; }
@@ -128,9 +130,9 @@ export default function EventForm() {
   const openEvent = async (e) => {
     e.preventDefault();
     try {
-      const r = await fetch("/api/openevent", {
+      const r = await adminFetch("/api/openevent", {
         method: "POST",
-        headers: adminHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: params.id }),
       });
       if (r.status === 401) { setStatus("Session expirée. Reconnecte-toi dans l'espace bureau."); return; }
@@ -152,9 +154,9 @@ export default function EventForm() {
   const closeEvent = async (e) => {
     e.preventDefault();
     try {
-      const r = await fetch("/api/closeevent", {
+      const r = await adminFetch("/api/closeevent", {
         method: "POST",
-        headers: adminHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: params.id }),
       });
       if (r.status === 401) { setStatus("Session expirée. Reconnecte-toi dans l'espace bureau."); return; }
@@ -246,7 +248,7 @@ export default function EventForm() {
               required
               class="border rounded p-2"
             />
-            <label>Inscrits : cliquer pour retirer. Pour quelqu'un qui n'est pas venu, marque plutôt « Absent » sur la page de l'événement. <Show when={ev() && ev().closed} fallback={<span>Tant que l'événement est ouvert, les {participants() || 0} premiers sont PROVISOIREMENT retenus, le reste en attente.</span>}><span>Événement clos : ✓ = place gelée. Retirer quelqu'un avant l'événement promeut la liste d'attente ; après, personne n'est promu.</span></Show></label>
+            <label>Inscrits : cliquer pour retirer. Pour quelqu'un qui n'est pas venu, marque plutôt « Absent » sur la page de l'événement. <Show when={ev() && ev().closed} fallback={<span>Tant que l'événement est ouvert, les {tirees()} premiers sont PROVISOIREMENT retenus, le reste en attente.</span>}><span>Événement clos : ✓ = place gelée. Retirer quelqu'un libère sa place ; personne ne la prend tant que tu ne la donnes pas, depuis la page de l'événement.</span></Show></label>
             <div class="flex flex-col gap-1">
               <For each={pxxs()}>
                 {(user, i) => (
@@ -255,8 +257,8 @@ export default function EventForm() {
                     title="Cliquer pour retirer"
                     classList={{
                       'flex items-center gap-2 rounded px-2 py-1 cursor-pointer': true,
-                      'bg-vc/25': ev() && ev().closed ? !!usersData()[user]?.gagne : i() < participants(),
-                      'bg-black/5': ev() && ev().closed ? !usersData()[user]?.gagne : i() >= participants(),
+                      'bg-vc/25': ev() && ev().closed ? !!usersData()[user]?.gagne : i() < tirees(),
+                      'bg-black/5': ev() && ev().closed ? !usersData()[user]?.gagne : i() >= tirees(),
                     }}
                   >
                     <span class="text-xs text-gray-500 w-5 text-right shrink-0">{i() + 1}</span>
@@ -264,8 +266,8 @@ export default function EventForm() {
                     <Show when={usersData()[user]?.aValider}>
                       <span class="text-xs bg-yellow-200 rounded-full px-2 py-0.5 shrink-0" title="Identité déclarée non validée par le bureau">à valider</span>
                     </Show>
-                    <span class="text-xs shrink-0" classList={{ 'text-vf font-bold': (ev() && ev().closed ? !!usersData()[user]?.gagne : i() < participants()), 'text-gray-500': !(ev() && ev().closed ? !!usersData()[user]?.gagne : i() < participants()) }}>
-                      {(ev() && ev().closed ? !!usersData()[user]?.gagne : i() < participants()) ? (ev() && ev().closed ? '✓ retenu' : '✓ provisoirement retenu') : (ev() && ev().closed ? 'non retenu' : 'en attente')}
+                    <span class="text-xs shrink-0" classList={{ 'text-vf font-bold': (ev() && ev().closed ? !!usersData()[user]?.gagne : i() < tirees()), 'text-gray-500': !(ev() && ev().closed ? !!usersData()[user]?.gagne : i() < tirees()) }}>
+                      {(ev() && ev().closed ? !!usersData()[user]?.gagne : i() < tirees()) ? (ev() && ev().closed ? '✓ retenu' : '✓ provisoirement retenu') : (ev() && ev().closed ? 'non retenu' : 'en attente')}
                     </span>
                     <span class="text-gray-400 shrink-0">×</span>
                   </div>

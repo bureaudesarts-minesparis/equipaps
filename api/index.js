@@ -23,6 +23,7 @@ import {
 } from "./lib/paiements.js";
 import { gelStable } from "./lib/gel.js";
 import { ensureSchema } from "./db/ensure.js";
+import { Refus, annulees, defaire, difference, ecrire, intact, photo } from "./lib/journal.js";
 
 dotenv.config();
 
@@ -155,6 +156,8 @@ const rates = new Map();
 const QUART_D_HEURE = 15 * 60 * 1000;
 app.post("/api/login", (req, res) => {
   const { hash } = req.body;
+  // Le mot de passe est partagé : le nom dit qui agit dans le journal.
+  const qui = String(req.body.qui || "").replace(/\s+/g, " ").trim().slice(0, 80);
   const recents = (rates.get(req.ip) || []).filter(t => Date.now() - t < QUART_D_HEURE);
   if (recents.length >= 10) {
     res.status(429).json({ success: false, message: "Trop d'essais : réessaie dans un quart d'heure." });
@@ -165,17 +168,77 @@ app.post("/api/login", (req, res) => {
     res.status(401).json({ success: false, message: "Mot de passe incorrect" });
     return;
   }
-  const token = jsonwebtoken.sign({ admin: true }, process.env.JWT_SECRET, { expiresIn: "30d" });
+  if (qui.length < 3) {
+    res.status(400).json({ success: false, message: "Donne ton prénom et ton nom : le journal du bureau les garde." });
+    return;
+  }
+  const token = jsonwebtoken.sign({ admin: true, qui }, process.env.JWT_SECRET, { expiresIn: "30d" });
   res.json({ success: true, token });
 });
 
 const authenticateAdmin = (req, res, next) => {
   try {
     const decoded = jsonwebtoken.verify(req.headers.authorization || "", process.env.JWT_SECRET);
-    if (decoded && decoded.admin) { req.admin = true; return next(); }
+    // Une session d'avant le journal ne dit pas qui agit : elle se rouvre avec un nom.
+    if (decoded && decoded.admin && decoded.qui) { req.admin = true; req.qui = decoded.qui; return next(); }
   } catch (_) { /* token absent/invalide/expiré */ }
   res.status(401).json({ success: false, message: "Accès admin requis. Merci de te connecter." });
 };
+
+// Un geste à la fois par événement : une inscription qui tombe pendant qu'on agit n'est pas prise pour
+// un effet du geste.
+const verrous = new Map();
+function attendre(cle, res) {
+  const avant = verrous.get(cle) || Promise.resolve();
+  const suite = avant.then(() => new Promise(r => (res.closed ? r() : res.once("close", r))));
+  verrous.set(cle, suite);
+  suite.then(() => { if (verrous.get(cle) === suite) verrous.delete(cle); });
+  return avant;
+}
+
+const nomDe = (pxx) => {
+  const r = rosterByPxx.get(pxx);
+  return `${r?.prenom || ""} ${r?.nom || ""}`.trim() || pxx || "";
+};
+
+// Qui gagne ou perd une place à cause d'un geste, en dehors des personnes déjà nommées : rien ne bouge en silence.
+function mouvements(avant, apres, titre) {
+  if (!avant || !apres) return "";
+  const dit = (a, b, suite) => {
+    const noms = [...a].filter(p => !b.has(p)).map(nomDe).filter(n => !titre.includes(n));
+    if (!noms.length) return "";
+    return ` · ${noms.slice(0, 3).join(", ")}${noms.length > 3 ? ` et ${noms.length - 3} autres` : ""} : ${suite}`;
+  };
+  return dit(apres, avant, "place obtenue") + dit(avant, apres, "place perdue");
+}
+
+// Écrit dans le journal ce que le geste a changé, puis laisse partir la réponse avec de quoi l'annuler.
+// `eid` : événement touché ; sans lui, l'annuaire et les réglages.
+function consigne(libelle, eid = null, { toujours = false } = {}) {
+  return async (req, res, next) => {
+    const id = eid && eid(req.body);
+    await attendre(eid ? `e:${id || "nouveau"}` : "annuaire", res);
+    const avant = eid && !id ? {} : await photo(pool, id);
+    const places = id ? await retenus(id) : null;
+    const envoyer = res.json.bind(res);
+    res.json = (corps) => {
+      (async () => {
+        if (res.statusCode >= 400 || corps?.success === false) return corps;
+        const vise = eid ? id || corps.id : null;
+        const details = difference(avant, await photo(pool, vise));
+        if (!details.length && !toujours) return corps;
+        const nom = details.find(d => d.table === "events" && d.avant)?.avant.name;
+        const base = typeof libelle === "function" ? libelle(req.body, nom) : libelle;
+        const titre = base + (id ? mouvements(places, await retenus(id), base) : "");
+        return { ...corps, journal: await ecrire(pool, { qui: req.qui, libelle: titre, eid: vise, details }), geste: titre };
+      })().catch(err => { console.error("[journal]", err); return corps; }).then(envoyer);
+      return res;
+    };
+    next();
+  };
+}
+const parId = (corps) => corps.id;
+const parEid = (corps) => corps.eid;
 
 // Jeton bureau hors `authorization` (réservé au jeton élève de la session
 // anonyme) : les routes PUBLIQUES d'affichage l'acceptent pour enrichir la
@@ -189,7 +252,7 @@ const estAdminRequete = (req) => {
   return false;
 };
 
-app.post("/api/createevent", authenticateAdmin, async (req, res) => {
+app.post("/api/createevent", authenticateAdmin, consigne("Événement créé", () => null), async (req, res) => {
   const { name, location, description } = req.body;
   const type = req.body.type === "atelier" ? "atelier" : "sortie";
   const participants = parseInt(req.body.participants, 10);
@@ -209,7 +272,7 @@ app.post("/api/createevent", authenticateAdmin, async (req, res) => {
   res.status(201).json({ success: true, id });
 });
 
-app.post("/api/editevent", authenticateAdmin, async (req, res) => {
+app.post("/api/editevent", authenticateAdmin, consigne("Événement modifié", parId), async (req, res) => {
   const { id, name, location, description } = req.body;
   const users = Array.isArray(req.body.users) ? req.body.users : [];
   // Liste de référence au moment où le bureau a ouvert le formulaire : le
@@ -288,8 +351,8 @@ app.post("/api/editevent", authenticateAdmin, async (req, res) => {
       }
     }
   }
-  // Événement clos modifié : on re-gèle (promotion de la liste d'attente et
-  // troncature à N places incluses — R2-C2/C3). force=true : le drapeau est
+  // Événement clos modifié : on re-gèle, sans faire monter personne de la liste
+  // d'attente ; moins de places retire les moins bien classés. force=true : le drapeau est
   // déjà posé, on remplace juste le gel sur l'état recalculé.
   // Sans changement d'inscrits ni de places, le tirage gelé ne bouge pas.
   const change = ajoutes.size > 0 || baseRetraits.some(pxx => pxxs.includes(pxx)) || participants !== eventRow.participants;
@@ -297,7 +360,7 @@ app.post("/api/editevent", authenticateAdmin, async (req, res) => {
   res.status(200).json({ success: true, id });
 });
 
-app.post("/api/closeevent", authenticateAdmin, async (req, res) => {
+app.post("/api/closeevent", authenticateAdmin, consigne("Inscriptions fermées", parId), async (req, res) => {
   const { id } = req.body;
   if (!id) {
     res.status(400).json({ success: false, message: "ID manquant" });
@@ -321,7 +384,7 @@ app.post("/api/closeevent", authenticateAdmin, async (req, res) => {
   }
 });
 
-app.post("/api/removeevent", authenticateAdmin, async (req, res) => {
+app.post("/api/removeevent", authenticateAdmin, consigne((_, nom) => `Événement supprimé : ${nom || ""}`, parId), async (req, res) => {
   const { id } = req.body;
   if (!id) {
     res.status(400).json({ success: false, message: "ID manquant" });
@@ -336,6 +399,24 @@ app.post("/api/removeevent", authenticateAdmin, async (req, res) => {
   });
   res.status(200).json({ success: true });
 });
+
+// Places gardées au nom d'inscrits passés accompagnateurs : personne ne les prend tant que le bureau
+// ne les libère pas.
+const gardees = (id) => pool.query(
+  `SELECT a.pxx FROM accompagnateurs a WHERE a.eid = ? AND a.garde = 1
+     AND EXISTS (SELECT 1 FROM paps p WHERE p.eid = a.eid AND p.pxx = a.pxx)`, [id]).then(([rows]) => rows.map(r => r.pxx));
+/** Places ouvertes au tirage : celles de l'événement, moins les places gardées. */
+const capacite = async (ev) => Math.max(0, (ev?.participants ?? 0) - (ev ? (await gardees(ev.id)).length : 0));
+
+// Inscrits qui ont une place : le gel d'un événement clos, sinon les premiers du classement.
+async function retenus(id) {
+  const ev = await db.select().from(schema.events).where(eq(schema.events.id, id)).then(r => r[0]);
+  if (!ev) return null;
+  const users = (await getEventUsers(id)).map(u => u.pxx);
+  if (!ev.closed) return new Set(users.slice(0, await capacite(ev)));
+  const gel = await deLEvenement(schema.resultats, id);
+  return new Set(users.filter(p => gel.has(p)));
+}
 
 async function inscritsEvent(id) {
   const users = await db
@@ -431,7 +512,7 @@ async function pendancesPour(ev, datesIci) {
   for (const autre of autres) {
     const { list, deadline } = await inscritsEvent(autre.id);
     const retenus = rankRegistrants(list, deadline)
-      .slice(0, Math.max(0, autre.participants ?? 0));
+      .slice(0, await capacite(autre));
     for (const r of retenus) {
       if (!datesIci.has(r.pxx)) continue;        // pas inscrit ici : rien à pénaliser
       if (!map.has(r.pxx)) map.set(r.pxx, []);
@@ -461,13 +542,20 @@ async function fetchEvent(id, { vueBureau = false } = {}) {
   event.fenetre = await getFenetreHeures();   // affiché côté élève (phase + délai)
   // Accompagnateurs et places qui leur sont gardées : bureau seul.
   if (vueBureau) {
-    event.accompagnateurs = [...await deLEvenement(schema.accompagnateurs, id)].map(pxx => {
+    const lignes = await db.select().from(schema.accompagnateurs).where(eq(schema.accompagnateurs.eid, id));
+    event.accompagnateurs = lignes.map(({ pxx, garde }) => {
       const r = rosterByPxx.get(pxx);
-      return { pxx, prenom: r?.prenom || null, nom: r?.nom || null, promo: r?.promo || null };
+      return { pxx, garde, prenom: r?.prenom || null, nom: r?.nom || null, promo: r?.promo || null };
     });
+    // Déjà inscrit : le remettre lui rend sa place dans la liste.
+    const inscrits = await deLEvenement(schema.paps, id);
+    for (const a of event.accompagnateurs) a.inscrit = inscrits.has(a.pxx);
   } else {
     delete event.places_accompagnateurs;
   }
+  const occupees = event.closed ? (await retenus(id)).size : event.users.length;
+  event.gardees = (await gardees(id)).length;
+  event.libres = Math.max(0, event.participants - event.gardees - occupees);
   if (event.closed) {
     // Une seule vérité sur un événement clos : le gel (resultats), pas un
     // re-classement vivant qui bouge à chaque import de cotisants (R2-C1).
@@ -493,12 +581,12 @@ async function fetchEvent(id, { vueBureau = false } = {}) {
     const absents = await deLEvenement(schema.absences, id);
     event.users = avecPaiements(event.users, rows, defaultStatut).map(u => ({ ...u, absent: absents.has(u.pxx) }));
     event.accompagnateurs = avecPaiements(event.accompagnateurs, rows, defaultStatut);
-    event.paiements = resumePaiements(event.users, event.participants, event.closed, event.accompagnateurs);
+    event.paiements = resumePaiements(event.users, event.participants - event.gardees, event.closed, event.accompagnateurs);
   }
   return event;
 }
 
-app.post("/api/openevent", authenticateAdmin, async (req, res) => {
+app.post("/api/openevent", authenticateAdmin, consigne("Inscriptions rouvertes", parId), async (req, res) => {
   const { id } = req.body;
   if (!id) {
     res.status(400).json({ success: false, message: "ID manquant" });
@@ -537,8 +625,7 @@ app.post("/api/openevent", authenticateAdmin, async (req, res) => {
 // paps accepté avant le drapeau est compté, tout paps après est refusé.
 // Le classement EXCLUT les résultats de l'événement lui-même (les anciens
 // gagnants d'une réouverture ne pèsent pas contre eux), le gel est REMPLACÉ
-// en transaction (promotion de la liste d'attente et troncature à N places
-// incluses), l'index unique resultats(eid,pxx) reste le filet de sécurité.
+// en transaction (troncature à N places incluse, jamais de promotion), l'index unique resultats(eid,pxx) reste le filet de sécurité.
 async function regeler(id, force = false, modification = null) {
   if (!force) {
     const [res] = await pool.query(
@@ -548,18 +635,20 @@ async function regeler(id, force = false, modification = null) {
   const evRow = await db.select().from(schema.events)
     .where(eq(schema.events.id, id)).then(r => r[0]);
   const users = await getEventUsers(id);
-  let winners = users.slice(0, Math.max(0, evRow?.participants ?? 0));
+  const places = await capacite(evRow);
+  let winners = users.slice(0, places);
   if (modification) {
     const gel = await deLEvenement(schema.resultats, id);
     const gardes = new Set(gelStable({
-      classement: users.map(u => u.pxx), gel, places: evRow?.participants, ...modification,
+      classement: users.map(u => u.pxx), gel, places, ...modification,
     }));
     winners = users.filter(u => gardes.has(u.pxx));
   }
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    // La place d'une personne passée accompagnatrice reste en base : revenir en arrière la lui rend.
+    // La place d'une personne passée accompagnatrice se gèle avec les autres : revenir en arrière la lui rend.
+    const reservees = await gardees(id);
     await conn.query(
       "DELETE FROM resultats WHERE eid = ? AND pxx NOT IN (SELECT pxx FROM accompagnateurs WHERE eid = ?)", [id, id]);
     if (winners.length > 0) {
@@ -567,6 +656,7 @@ async function regeler(id, force = false, modification = null) {
         "INSERT INTO resultats (eid, pxx) VALUES ?",
         [winners.map(u => [id, u.pxx])]);
     }
+    for (const pxx of reservees) await conn.query("INSERT IGNORE INTO resultats (eid, pxx) VALUES (?, ?)", [id, pxx]);
     await conn.commit();
   } catch (err) {
     await conn.rollback();
@@ -625,7 +715,7 @@ app.get("/api/events", actualizeResults, async (req, res) => {
   for (const event of events) {
     const ev = await fetchEvent(event.id, { vueBureau });
     const users = ev?.users || [];
-    event.places = Math.max(0, event.participants - users.length);
+    event.places = Math.max(0, event.participants - (ev?.gardees || 0) - users.length);
     event.fenetre = fenetre;
     if (!vueBureau) delete event.places_accompagnateurs;
     if (vueBureau && ev?.paiements) {
@@ -686,6 +776,7 @@ app.get("/api/roster/search", (req, res) => {
 
 app.post("/api/paps", authenticateJWT, async (req, res) => {
   const { eid, pxx } = req.body;
+  await attendre(`e:${eid}`, res);
   const date = new Date();
 
   if (req.user == null || req.user.uid == null) {
@@ -795,7 +886,7 @@ app.post("/api/paps", authenticateJWT, async (req, res) => {
 // Import HelloAsso (multipart, champ "csv") : mode dry -> rapport sans écriture ;
 // mode apply -> UNE transaction (reset+set+rangées persistantes des non-résolus,
 // cf. api/lib/cotisants.js) puis rechargement du cache.
-app.post("/api/admin/cotisants/import", authenticateAdmin, upload.single("csv"), async (req, res) => {
+app.post("/api/admin/cotisants/import", authenticateAdmin, upload.single("csv"), consigne("Cotisants importés"), async (req, res) => {
   try {
     if (!req.file) {
       res.status(400).json({ success: false, message: "Aucun fichier reçu." });
@@ -879,7 +970,7 @@ app.get("/api/admin/roster", authenticateAdmin, (req, res) => {
 // Édition manuelle d'une rangée (jamais le pxx : il porte l'historique du
 // tirage). `finalize: true` transforme une entrée « à rattacher » en vraie
 // entrée cherchable (lève le marqueur helloasso/ext).
-app.post("/api/admin/roster/edit", authenticateAdmin, async (req, res) => {
+app.post("/api/admin/roster/edit", authenticateAdmin, consigne(c => `Fiche modifiée : ${nomDe(c.pxx)}`), async (req, res) => {
   const { pxx, prenom, nom, email, promo, cotisant, finalize } = req.body;
   if (!pxx) {
     res.status(400).json({ success: false, message: "pxx manquant" });
@@ -909,7 +1000,7 @@ app.post("/api/admin/roster/edit", authenticateAdmin, async (req, res) => {
 
 // Ajout manuel (hors annuaire : prof, intervenant, élève non synchronisé...).
 // Cherchable d'emblée, pxx dérivé unique.
-app.post("/api/admin/roster/add", authenticateAdmin, async (req, res) => {
+app.post("/api/admin/roster/add", authenticateAdmin, consigne(c => `Personne ajoutée : ${c.prenom} ${c.nom}`), async (req, res) => {
   const { prenom, nom, email, promo, cotisant } = req.body;
   if (!prenom || !nom) {
     res.status(400).json({ success: false, message: "Prénom et nom requis." });
@@ -935,7 +1026,7 @@ app.post("/api/admin/roster/add", authenticateAdmin, async (req, res) => {
 // Rattachement d'une entrée « à rattacher » au vrai pxx : transfère le statut
 // cotisant, complète l'email si la cible n'en a pas, supprime la rangée
 // éphémère (garde : elle ne doit porter aucun historique de tirage).
-app.post("/api/admin/cotisants/attach", authenticateAdmin, async (req, res) => {
+app.post("/api/admin/cotisants/attach", authenticateAdmin, consigne(c => `Cotisation rattachée à ${nomDe(c.toPxx)}`), async (req, res) => {
   const { fromPxx, toPxx } = req.body;
   if (!fromPxx || !toPxx || fromPxx === toPxx) {
     res.status(400).json({ success: false, message: "fromPxx et toPxx requis" });
@@ -969,9 +1060,44 @@ app.post("/api/admin/cotisants/attach", authenticateAdmin, async (req, res) => {
 
 
 
+// --- Journal du bureau : tout s'y lit et s'y annule, rien ne s'y modifie. ---
+app.get("/api/admin/journal", authenticateAdmin, async (req, res) => {
+  const [tout] = await pool.query("SELECT * FROM journal ORDER BY id");
+  const faites = annulees(tout);
+  const avant = parseInt(req.query.avant, 10) || Infinity;
+  const noms = new Map((await db.select().from(schema.events)).map(e => [e.id, e.name]));
+  const page = tout.filter(e => e.id < avant).reverse().slice(0, 50);
+  res.json({
+    intact: intact(tout),
+    suite: page.length === 50 ? page[49].id : null,
+    gestes: page.map(e => ({
+      id: e.id, le: Number(e.le), qui: e.qui, libelle: e.libelle, evenement: noms.get(e.eid) || null,
+      annule: faites.has(e.id), annulation: !!e.annule, annulable: !faites.has(e.id) && e.details !== "[]",
+    })),
+  });
+});
+
+app.post("/api/admin/journal/:id/annuler", authenticateAdmin, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const [[vise]] = await pool.query("SELECT eid FROM journal WHERE id = ?", [id]);
+  await attendre(vise?.eid ? `e:${vise.eid}` : "annuaire", res);
+  const places = vise?.eid ? await retenus(vise.eid) : null;
+  try {
+    const { entree, details } = await defaire(pool, id);
+    if (details.some(d => d.table === "roster")) await reloadRoster();
+    const base = `Annulé : ${entree.libelle.split(" · ")[0]}`;
+    const suite = entree.eid ? mouvements(places, await retenus(entree.eid), base) : "";
+    await ecrire(pool, { qui: req.qui, libelle: base + suite, eid: entree.eid, details, annule: id });
+    res.json({ success: true });
+  } catch (err) {
+    if (!(err instanceof Refus)) throw err;
+    res.status(409).json({ success: false, message: err.message });
+  }
+});
+
 // --- Accompagnateurs et absences (bureau) : des marques qu'on pose et qu'on retire, rien n'est effacé. ---
-function marque(route, table, champ, refus) {
-  app.post(route, authenticateAdmin, async (req, res) => {
+function marque(route, table, champ, dit, refus, plus = async () => ({})) {
+  app.post(route, authenticateAdmin, consigne(c => `${nomDe(c.pxx)} ${dit[c[champ] ? 0 : 1]}`, parEid), async (req, res) => {
     const { eid, pxx } = req.body;
     const event = eid && await db.select().from(schema.events).where(eq(schema.events.id, eid)).then(r => r[0]);
     if (!event || !rosterByPxx.has(pxx)) {
@@ -984,15 +1110,48 @@ function marque(route, table, champ, refus) {
         res.status(400).json({ success: false, message });
         return;
       }
-      await db.insert(table).values({ eid, pxx }).onDuplicateKeyUpdate({ set: { pxx } });
+      await db.insert(table).values({ eid, pxx, ...await plus(event, pxx) }).onDuplicateKeyUpdate({ set: { pxx } });
     } else {
       await db.delete(table).where(and(eq(table.eid, eid), eq(table.pxx, pxx)));
     }
     res.json({ success: true });
   });
 }
-marque("/api/admin/accompagnateur", schema.accompagnateurs, "present", async () => null);
-marque("/api/admin/absence", schema.absences, "absent", async (event, pxx) => {
+marque("/api/admin/accompagnateur", schema.accompagnateurs, "present", ["passe accompagnateur", "n'est plus accompagnateur"], async () => null,
+  async (event, pxx) => ({ garde: (await retenus(event.id)).has(pxx) }));
+
+// La place d'un accompagnateur redevient libre. Inscriptions ouvertes : elle va au suivant du classement.
+// Fermées : elle attend que le bureau la donne.
+app.post("/api/admin/accompagnateur/liberer", authenticateAdmin, consigne(c => `Place libérée : ${nomDe(c.pxx)}`, parEid), async (req, res) => {
+  const { eid, pxx } = req.body;
+  if (!(await gardees(eid)).includes(pxx)) {
+    res.status(404).json({ success: false, message: "Aucune place gardée à ce nom." });
+    return;
+  }
+  await db.transaction(async (tx) => {
+    await tx.update(schema.accompagnateurs).set({ garde: false }).where(and(eq(schema.accompagnateurs.eid, eid), eq(schema.accompagnateurs.pxx, pxx)));
+    await tx.delete(schema.resultats).where(and(eq(schema.resultats.eid, eid), eq(schema.resultats.pxx, pxx)));
+  });
+  res.json({ success: true });
+});
+
+// Inscriptions fermées : le bureau donne ou reprend une place, une personne à la fois.
+app.post("/api/admin/place", authenticateAdmin, consigne(c => `${nomDe(c.pxx)} : ${c.donnee ? "place donnée" : "place reprise"}`, parEid), async (req, res) => {
+  const { eid, pxx, donnee } = req.body;
+  const event = eid && await fetchEvent(eid);
+  const inscrit = event && event.users.find(u => u.pxx === pxx);
+  const refus = !inscrit ? "Cette personne n'est pas inscrite."
+    : !event.closed ? "Tant que les inscriptions sont ouvertes, le classement décide."
+    : donnee && !inscrit.gagne && event.libres < 1 ? "Plus de place libre : reprends-en une ou augmente le nombre de places." : null;
+  if (refus) {
+    res.status(400).json({ success: false, message: refus });
+    return;
+  }
+  if (donnee) await db.insert(schema.resultats).values({ eid, pxx }).onDuplicateKeyUpdate({ set: { pxx } });
+  else await db.delete(schema.resultats).where(and(eq(schema.resultats.eid, eid), eq(schema.resultats.pxx, pxx)));
+  res.json({ success: true });
+});
+marque("/api/admin/absence", schema.absences, "absent", [": absence", ": présence"], async (event, pxx) => {
   if (!event.closed && new Date(event.date) > new Date()) return "L'événement n'a pas encore eu lieu.";
   return (await deLEvenement(schema.paps, event.id)).has(pxx) ? null : "Cette personne n'est pas inscrite.";
 });
@@ -1003,7 +1162,7 @@ marque("/api/admin/absence", schema.absences, "absent", async (event, pxx) => {
 // « en attente » après un « payé » posé par erreur. La rangée ne survit pas à
 // l'inscription (retrait/édition : supprimée ; suppression d'événement : idem)
 // et rien de tout cela n'est jamais exposé hors session admin.
-app.post("/api/admin/paiement", authenticateAdmin, async (req, res) => {
+app.post("/api/admin/paiement", authenticateAdmin, consigne(c => `${nomDe(c.pxx)} : ${c.statut === "paye" ? "payé" : "en attente de paiement"}`, parEid), async (req, res) => {
   const { eid, pxx } = req.body;
   const statut = req.body.statut;
   const note = normalizeNotePaiement(req.body.note);
@@ -1047,7 +1206,7 @@ app.get("/api/admin/portail/key", authenticateAdmin, async (req, res) => {
   });
 });
 
-app.post("/api/admin/portail/key", authenticateAdmin, async (req, res) => {
+app.post("/api/admin/portail/key", authenticateAdmin, consigne("Clé du portail remplacée", null, { toujours: true }), async (req, res) => {
   const cle = String(req.body.cle || "").trim();
   if (!cle.startsWith("pak_") || cle.length < 20 || cle.length > 128) {
     res.status(400).json({ success: false, message: "Clé invalide : elle commence par pak_ et se crée sur le portail (ton profil, onglet Clé API)." });
@@ -1075,7 +1234,7 @@ app.get("/api/admin/fenetre", authenticateAdmin, async (req, res) => {
   res.json({ success: true, heures: await getFenetreHeures() });
 });
 
-app.post("/api/admin/fenetre", authenticateAdmin, async (req, res) => {
+app.post("/api/admin/fenetre", authenticateAdmin, consigne(c => `Fenêtre prioritaire : ${c.heures} h`), async (req, res) => {
   const h = parseInt(req.body.heures, 10);
   if (!Number.isFinite(h) || h < 1 || h > 168) {
     res.status(400).json({ success: false, message: "La fenêtre est un nombre d'heures entre 1 et 168." });
@@ -1088,7 +1247,7 @@ app.post("/api/admin/fenetre", authenticateAdmin, async (req, res) => {
   res.json({ success: true, heures: h });
 });
 
-app.post("/api/admin/comptage", authenticateAdmin, async (req, res) => {
+app.post("/api/admin/comptage", authenticateAdmin, consigne("Date de comptage changée"), async (req, res) => {
   const brut = req.body.depuis;
   // null / vide : on retire le référentiel, tout l'historique recompte.
   if (brut == null || brut === "") {
@@ -1112,7 +1271,7 @@ app.post("/api/admin/comptage", authenticateAdmin, async (req, res) => {
 // Synchronise la base élèves depuis l'annuaire du portail. NON destructif :
 // pxx, cotisant et historique préservés (même sémantique que l'import annuaire
 // PDM, moteur partagé api/lib/students.js).
-app.post("/api/admin/roster/sync-portail", authenticateAdmin, async (req, res) => {
+app.post("/api/admin/roster/sync-portail", authenticateAdmin, consigne("Annuaire synchronisé avec le portail"), async (req, res) => {
   try {
     const row = await db.select().from(schema.parametres)
       .where(eq(schema.parametres.cle, CLE_PARAM_PORTAIL)).then(r => r[0]);

@@ -23,7 +23,7 @@ export function Accompagnateurs(props) {
         </Show>
         <For each={liste()}>
           {(p) => (
-            <div class="flex items-center gap-2 text-sm">
+            <div class="flex flex-wrap items-center gap-2 text-sm">
               <span class="font-semibold flex-grow truncate">{nom(p)}<Show when={p.promo}><span class="text-xs text-gray-500 font-normal"> · {promoLabel(p.promo)}</span></Show></span>
               <Show when={p.paiement}>
                 <button
@@ -34,10 +34,16 @@ export function Accompagnateurs(props) {
                   onClick={() => props.onPaiement(p)}
                 >{p.paiement.statut === "paye" ? "payé" : "en attente de paiement"}</button>
               </Show>
-              <button type="button" class="text-xs underline cursor-pointer" onClick={() => props.onMark(p.pxx, false)}>Retirer</button>
+              <Show when={p.garde}>
+                <button type="button" class="text-xs underline cursor-pointer shrink-0" onClick={() => props.onLiberer(p.pxx)}>Libérer sa place</button>
+              </Show>
+              <button type="button" class="text-xs font-semibold rounded border border-gray-400 px-2 py-1 shrink-0 cursor-pointer" onClick={() => props.onMark(p.pxx, false)}>{p.inscrit ? "Remettre inscrit" : "Retirer"}</button>
             </div>
           )}
         </For>
+        <Show when={liste().some((p) => p.garde)}>
+          <p class="text-xs text-gray-600 m-0">La place d'un inscrit reste à son nom tant que tu ne la libères pas.</p>
+        </Show>
         <Show when={tour()} keyed>
           <RosterSearch placeholder="Ajouter un accompagnateur" onSelect={(r) => { props.onMark(r.pxx, true); setTour((n) => n + 1); }} />
         </Show>

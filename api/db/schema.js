@@ -21,6 +21,8 @@ export const accompagnateurs = mysqlTable("accompagnateurs", {
   id: int("id").notNull().autoincrement().primaryKey(),
   eid: varchar("eid", { length: 16 }).notNull(),
   pxx: varchar("pxx", { length: 10 }).notNull(),
+  // Avait une place : elle reste à son nom jusqu'à ce que le bureau la libère.
+  garde: boolean("garde").notNull().default(false),
 }, (t) => ({ uniqAccompagnateur: uniqueIndex("uniq_accompagnateurs_eid_pxx").on(t.eid, t.pxx) }));
 
 // Retenus qui ne sont pas venus : rien à payer, la participation ne compte pas. L'inscription reste.

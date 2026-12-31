@@ -3,7 +3,7 @@ import { MetaProvider, Title } from "@solidjs/meta";
 import { Layout } from "../components/layout";
 import { useNavigate } from "@solidjs/router";
 import { BackButton, LinkButton } from "../components/utils";
-import { isAdmin, adminHeaders } from "../res/admin";
+import { isAdmin, adminFetch } from "../res/admin";
 
 export default function EventForm() {
   const navigate = useNavigate();
@@ -21,9 +21,9 @@ export default function EventForm() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      const r = await fetch("/api/createevent", {
+      const r = await adminFetch("/api/createevent", {
         method: "POST",
-        headers: adminHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name(),
           date: new Date(date()).toISOString(),

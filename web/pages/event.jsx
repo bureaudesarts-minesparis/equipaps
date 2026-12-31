@@ -68,6 +68,8 @@ export default function EventPage() {
       setStatus("Erreur lors de l'enregistrement.");
     }
   };
+  // Places tenues par des inscrits : le tirage gelé une fois les inscriptions fermées, sinon les premiers.
+  const tenues = () => ev().closed ? ev().users.filter((u) => u.gagne).length : Math.min(ev().users.length, ev().participants - ev().gardees);
   const eu_lieu = () => !!ev() && (ev().closed || new Date(ev().date) <= new Date());
 
   // Double validation : le premier clic ouvre la modale d'engagement, le
@@ -221,13 +223,13 @@ export default function EventPage() {
               </div>
               </Show>
 
-              <Accompagnateurs ev={ev()} onMark={(pxx, present) => marquer("accompagnateur", { pxx, present })} onPaiement={setPaiementUser}/>
+              <Accompagnateurs ev={ev()} onMark={(pxx, present) => marquer("accompagnateur", { pxx, present })} onLiberer={(pxx) => marquer("accompagnateur/liberer", { pxx })} onPaiement={setPaiementUser}/>
 
               <div class="flex flex-col gap-1">
-                <div class="flex items-baseline justify-between">
+                <div class="flex flex-wrap items-baseline justify-between gap-x-3">
                   <h3 class="font-semibold text-base m-0">Inscrits</h3>
                   <span class="text-sm text-gray-600">
-                    {Math.min(ev().users.length, ev().participants)}/{ev().participants} place{ev().participants > 1 ? 's' : ''} · {ev().users.length} inscrit{ev().users.length > 1 ? 's' : ''}
+                    {tenues()}/{ev().participants} place{ev().participants > 1 ? 's' : ''}<Show when={ev().gardees > 0}> ({ev().gardees} gardée{ev().gardees > 1 ? 's' : ''} par le bureau)</Show><Show when={isAdmin() && ev().closed && ev().libres > 0}> ({ev().libres} libre{ev().libres > 1 ? 's' : ''})</Show> · {ev().users.length} inscrit{ev().users.length > 1 ? 's' : ''}
                     <Show when={isAdmin() && ev().paiements}> · <span classList={{ 'text-vf font-semibold': ev().paiements.payes === ev().paiements.dus && ev().paiements.dus > 0, 'text-gray-600': !(ev().paiements.payes === ev().paiements.dus && ev().paiements.dus > 0) }}>{ev().paiements.payes}/{ev().paiements.dus} payé{ev().paiements.payes > 1 ? 's' : ''}</span></Show>
                   </span>
                 </div>
@@ -239,14 +241,14 @@ export default function EventPage() {
                     {(user, i) => {
                       // Clos : le gel (resultats) fait foi, pas le top-N
                       // recalculé (une seule vérité — revue adverse R2-C1).
-                      const retenu = ev().closed ? !!user.gagne : i() < ev().participants;
+                      const retenu = ev().closed ? !!user.gagne : i() < tenues();
                       const nom = (user.prenom || user.nom) ? `${user.prenom || ''} ${user.nom || ''}`.trim() : user.pxx;
                       return (
                         <>
-                          <Show when={i() === ev().participants}>
+                          <Show when={i() === tenues()}>
                             <div class="flex items-center gap-2 my-1 text-xs text-gray-500">
                               <div class="flex-grow border-t border-gray-300"/>
-                              limite des {ev().participants} place{ev().participants > 1 ? 's' : ''} · liste d'attente ci-dessous
+                              liste d'attente
                               <div class="flex-grow border-t border-gray-300"/>
                             </div>
                           </Show>
@@ -275,8 +277,14 @@ export default function EventPage() {
                                 <Show when={user.enAttente}> · {user.enAttente} en attente ailleurs</Show>
                               </span>
                               <Show when={isAdmin()}>
-                                <div class="flex gap-3 text-xs underline">
-                                  <button type="button" class="cursor-pointer" onClick={(e) => { e.stopPropagation(); marquer("accompagnateur", { pxx: user.pxx, present: true }); }}>Accompagne</button>
+                                <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs underline">
+                                  <button type="button" class="cursor-pointer" onClick={(e) => { e.stopPropagation(); marquer("accompagnateur", { pxx: user.pxx, present: true }); }}>Passer accompagnateur</button>
+                                  <Show when={ev().closed && !retenu && ev().libres > 0}>
+                                    <button type="button" class="cursor-pointer font-semibold" onClick={(e) => { e.stopPropagation(); marquer("place", { pxx: user.pxx, donnee: true }); }}>Donner une place</button>
+                                  </Show>
+                                  <Show when={ev().closed && retenu && new Date(ev().date) > new Date()}>
+                                    <button type="button" class="cursor-pointer" onClick={(e) => { e.stopPropagation(); marquer("place", { pxx: user.pxx, donnee: false }); }}>Reprendre la place</button>
+                                  </Show>
                                   <Show when={eu_lieu() && (retenu || user.absent)}>
                                     <button type="button" class="cursor-pointer" onClick={(e) => { e.stopPropagation(); marquer("absence", { pxx: user.pxx, absent: !user.absent }); }}>{user.absent ? "Était là" : "Absent"}</button>
                                   </Show>

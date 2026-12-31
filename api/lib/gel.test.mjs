@@ -16,8 +16,8 @@ test("une personne ajoutée après coup prend la place libre", () => {
   assert.deepEqual(gelStable({ classement: ["c", "b", "d"], gel, places: 2, passe: true, ajoutes: new Set(["d"]) }), ["b", "d"]);
 });
 
-test("avant l'événement, un désistement promeut la liste d'attente", () => {
-  assert.deepEqual(gelStable({ classement: ["c", "b"], gel, places: 2, passe: false }), ["b", "c"]);
+test("avant l'événement non plus, un désistement ne fait monter personne", () => {
+  assert.deepEqual(gelStable({ classement: ["c", "b"], gel, places: 2, passe: false }), ["b"]);
 });
 
 test("moins de places : les moins bien classés sortent", () => {

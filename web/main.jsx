@@ -11,6 +11,7 @@ import ListEvents from "./pages/listevents.jsx";
 import Event from "./pages/event.jsx";
 import Admin from "./pages/admin.jsx";
 import AdminRoster from "./pages/adminroster.jsx";
+import Journal from "./pages/journal.jsx";
 import { BackButton } from "./components/utils.jsx";
 
 function Page404() {
@@ -39,6 +40,7 @@ render(
       <Route path="/listevents" component={ListEvents} />
       <Route path="/admin" component={Admin} />
       <Route path="/eleve" component={AdminRoster} />
+      <Route path="/journal" component={Journal} />
       <Route path="*paramName" component={Page404} />
     </Router>
   ),

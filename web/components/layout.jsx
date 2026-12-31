@@ -1,6 +1,6 @@
-import { Match, Show, Switch } from "solid-js";
+import { Match, Show, Switch, createEffect, createSignal, onCleanup } from "solid-js";
 import { Link } from "./utils";
-import { isAdmin, adminLogout } from "../res/admin";
+import { isAdmin, adminLogout, annulerGeste, dernierGeste, setDernierGeste } from "../res/admin";
 
 // Pastille d'état admin : visible sur TOUTES les pages quand la session
 // bureau est ouverte — plus de doute « suis-je connecté ? ». Un clic la quitte.
@@ -19,10 +19,36 @@ function AdminBadge() {
   );
 }
 
+// Après chaque geste du bureau : ce qui vient d'être fait, et de quoi le défaire tout de suite.
+function BarreAnnuler() {
+  const [refus, setRefus] = createSignal("");
+  createEffect(() => {
+    if (!dernierGeste()) return;
+    setRefus("");
+    const t = setTimeout(() => setDernierGeste(null), 15000);
+    onCleanup(() => clearTimeout(t));
+  });
+  const annuler = async () => {
+    const message = await annulerGeste(dernierGeste().id);
+    if (message) { setRefus(message); return; }
+    window.location.reload();
+  };
+  return (
+    <Show when={isAdmin() && dernierGeste()}>
+      <div role="status" class="fixed bottom-14 inset-x-4 mx-auto max-w-md z-50 flex items-center gap-3 rounded-md bg-black/90 text-white text-sm px-4 py-3">
+        <span class="flex-grow min-w-0 break-words">{refus() || dernierGeste().libelle}</span>
+        <Show when={!refus()}><button type="button" class="font-bold underline underline-offset-2 cursor-pointer shrink-0" onClick={annuler}>Annuler</button></Show>
+        <button type="button" aria-label="Fermer" class="cursor-pointer shrink-0 px-1" onClick={() => setDernierGeste(null)}>×</button>
+      </div>
+    </Show>
+  );
+}
+
 export function Layout(props) {
   return (
     <>
       <AdminBadge/>
+      <BarreAnnuler/>
       <div class="flex-grow overflow-y-scroll flex flex-col bg-d bg-[radial-gradient(#0006_1px,transparent_1px)] [background-size:16px_16px] bg-fixed">
         <Switch>
           <Match when={props.floating}>
